@@ -1,11 +1,23 @@
 import assert from 'node:assert';
 import { DistributedAutoIncrementingPrimaryKey } from '../../src';
-import { IRedisClientPool } from "redis-abstraction";
+import { IRedisClientPool, ISubscriptionHandlers } from "redis-abstraction";
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { stub, createSandbox, match } from 'sinon';
 
 class MockRedisClientPool implements IRedisClientPool {
 
+    initialize(): Promise<void> {
+        return Promise.resolve();
+    }
+    subscribe(_token: string, _channels: string[], _handlers: ISubscriptionHandlers): Promise<void> {
+        return Promise.resolve();
+    }
+    unsubscribe(_token: string): Promise<void> {
+        return Promise.resolve();
+    }
+    [Symbol.asyncDispose](): Promise<void> {
+        return Promise.resolve();
+    }
     acquire(token: string): Promise<void> {
         throw new Error(`acquire Method not mocked for args: ${token}`);
     }
@@ -43,20 +55,25 @@ describe('DistributedAutoIncrementingPrimaryKey', () => {
         const mockRedis = new MockRedisClientPool();
         const target = new DistributedAutoIncrementingPrimaryKey(mockRedis, 'test-dictionary');
         const insertToken = 'unique-insert-token';
+        const fetchUniqueIdsToken = 'unique-fetchUniqueIds-token';
 
         const redisAcquireMock = stub(mockRedis, "acquire");
         redisAcquireMock.withArgs(match(insertToken)).resolves();
+        redisAcquireMock.withArgs(match(fetchUniqueIdsToken)).resolves();
         redisAcquireMock.callThrough();
 
         const redisReleaseMock = stub(mockRedis, "release")
         redisReleaseMock.withArgs(insertToken).resolves();
+        redisReleaseMock.withArgs(fetchUniqueIdsToken).resolves();
         redisReleaseMock.callThrough();
 
         const redisGenerateTokenMock = stub(mockRedis, "generateUniqueToken");
         redisGenerateTokenMock.withArgs(`${target.identity}insert`).returns(insertToken);
+        redisGenerateTokenMock.withArgs(`${target.identity}fetchUniqueIds`).returns(fetchUniqueIdsToken);
         redisGenerateTokenMock.callThrough();
 
         const redisRunMock = stub(mockRedis, "run");
+        redisRunMock.withArgs(match(fetchUniqueIdsToken), match.array.contains(['hmget'])).resolves([null, null]);
         redisRunMock.withArgs(match(insertToken), match.array.contains(['lpop'])).resolves([]);
         redisRunMock.withArgs(match(insertToken), match.array.contains(['bitfield'])).resolves([0, 2]);
         redisRunMock.callThrough();
@@ -71,13 +88,14 @@ describe('DistributedAutoIncrementingPrimaryKey', () => {
         assert.strictEqual(result.inserted.get('PK1'), 'test-dictionary-0');
         assert.strictEqual(result.inserted.get('PK2'), 'test-dictionary-1');
 
-        assert.ok(redisAcquireMock.calledOnce);
-        assert.ok(redisReleaseMock.calledOnce);
-        assert.ok(redisGenerateTokenMock.calledOnce);
-        assert.ok(redisRunMock.calledTwice);
+        assert.ok(redisAcquireMock.calledTwice);
+        assert.ok(redisReleaseMock.calledTwice);
+        assert.ok(redisGenerateTokenMock.calledTwice);
+        assert.ok(redisRunMock.calledThrice);
         assert.ok(redisPipelineMock.calledOnce);
-        assert.deepStrictEqual(redisRunMock.firstCall.args[1], ['lpop', 'test-dictionary-refurbished', '2']);
-        assert.deepStrictEqual(redisRunMock.secondCall.args[1], ['bitfield', 'test-dictionary-ctr', 'get', target.maxCapacity, '0', 'overflow', 'sat', 'incrby', target.maxCapacity, '0', '2']);
+        assert.deepStrictEqual(redisRunMock.firstCall.args[1], ['hmget', 'test-dictionary-map', 'PK1', 'PK2']);
+        assert.deepStrictEqual(redisRunMock.secondCall.args[1], ['lpop', 'test-dictionary-refurbished', '2']);
+        assert.deepStrictEqual(redisRunMock.thirdCall.args[1], ['bitfield', 'test-dictionary-ctr', 'get', target.maxCapacity, '0', 'overflow', 'sat', 'incrby', target.maxCapacity, '0', '2']);
         assert.deepStrictEqual(redisPipelineMock.firstCall.args[1], [
             ['hsetnx', 'test-dictionary-map', 'PK1', 'test-dictionary-0'],
             ['hsetnx', 'test-dictionary-map', 'PK2', 'test-dictionary-1']

@@ -1,10 +1,11 @@
-import { IORedisClientPool } from "redis-abstraction";
+import Redis from "ioredis";
+import { IORedisClientPool, type TIORedisCommonCommands } from "redis-abstraction";
 import { DistributedAutoIncrementingPrimaryKey } from "../index.js";
 
 // Example usage of DistributedAutoIncrementingPrimaryKey
 const myIdentity = "ME";//`${process.pid}-${process.hrtime().toString()}`;
 const singleNodeRedisConnectionString = "redis://localhost:6379";
-const connectionInjector = () => IORedisClientPool.IORedisClientClusterFactory([singleNodeRedisConnectionString]);
+const connectionInjector = () => new Redis(singleNodeRedisConnectionString) as unknown as TIORedisCommonCommands;
 const redisPool = new IORedisClientPool(connectionInjector, 2);
 const daipk = new DistributedAutoIncrementingPrimaryKey(redisPool, myIdentity);
 

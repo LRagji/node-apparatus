@@ -31,6 +31,7 @@ A mix of common components needed for awesome node experience
 5. [sequential-invocation-queue](https://github.com/LRagji/node-apparatus/blob/main/src/sequential-invocation-queue/readme.md)
 6. [spin-wait-lock](https://github.com/LRagji/node-apparatus/blob/main/src/spin-wait-lock/readme.md)
 7. [distributed-time-window](https://github.com/LRagji/node-apparatus/blob/main/src/distributed-window/readme.md)
+8. [bucket-algo](https://github.com/LRagji/node-apparatus/blob/main/src/bucket-algo/readme.md)
 
 Many more to come
 

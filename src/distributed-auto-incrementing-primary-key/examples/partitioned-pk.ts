@@ -1,4 +1,5 @@
-import { IORedisClientPool } from "redis-abstraction";
+import Redis from "ioredis";
+import { IORedisClientPool, type TIORedisCommonCommands } from "redis-abstraction";
 import { DistributedAutoIncrementingPrimaryKey } from "../index.js";
 
 // Example usage of DistributedAutoIncrementingPrimaryKey with auto-partitioning
@@ -6,7 +7,7 @@ import { DistributedAutoIncrementingPrimaryKey } from "../index.js";
 // This is why this is still a WIP feature.
 const myIdentity = "ME";
 const singleNodeRedisConnectionString = "redis://localhost:6379";
-const connectionInjector = () => IORedisClientPool.IORedisClientClusterFactory([singleNodeRedisConnectionString]);
+const connectionInjector = () => new Redis(singleNodeRedisConnectionString) as unknown as TIORedisCommonCommands;
 const redisPool = new IORedisClientPool(connectionInjector, 2);
 
 async function runExample(maxCapacityPerShard = 'u4', maxBulkInsertPerCall = 10, maxKeysToGenerate = 255) {

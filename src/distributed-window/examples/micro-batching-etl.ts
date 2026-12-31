@@ -1,13 +1,14 @@
+import Redis from "ioredis";
 import { DistributedTimeWindow } from '../distributed-time-window.js';
 import { IAccumulator } from '../i-accumulator';
 import { IDistributedSortedSet } from '../i-distributed-sorted-set';
-import { IORedisClientPool } from "redis-abstraction";
+import { IORedisClientPool, type TIORedisCommonCommands } from "redis-abstraction";
 
 // Example implementation of IAccumulator
 // This is for single thread only, For multi-threads implement this on SharedBuffer. For multi-process implement this on Redis
 class ExampleAccumulator implements IAccumulator<string> {
 
-    constructor(private readonly redisPool: IORedisClientPool, private readonly identity: string) { }
+    constructor(private readonly redisPool: IORedisClientPool<TIORedisCommonCommands>, private readonly identity: string) { }
 
     public async add(value: string | string[]): Promise<number> {
         const token = this.redisPool.generateUniqueToken(this.identity);
@@ -25,7 +26,7 @@ class ExampleAccumulator implements IAccumulator<string> {
         const token = this.redisPool.generateUniqueToken(this.identity);
         try {
             await this.redisPool.acquire(token);
-            return await this.redisPool.run(token, ['lpop', this.identity, count]) as string[];
+            return await this.redisPool.run(token, ['lpop', this.identity, count.toString()]) as string[];
         }
         finally {
             await this.redisPool.release(token);
@@ -38,7 +39,7 @@ class ExampleAccumulator implements IAccumulator<string> {
             await this.redisPool.acquire(token);
             const count = await this.redisPool.run(token, ['llen', this.identity]) as number;
             if (count > 0) {
-                return await this.redisPool.run(token, ['lpop', this.identity, count]) as string[];
+                return await this.redisPool.run(token, ['lpop', this.identity, count.toString()]) as string[];
             }
             else {
                 return [];
@@ -53,13 +54,13 @@ class ExampleAccumulator implements IAccumulator<string> {
 // Example implementation of IDistributedSortedSet
 // This is for single thread only, For multi-threads implement this on SharedBuffer. For multi-process implement this on Redis
 class ExampleDistributedSortedSet implements IDistributedSortedSet<string> {
-    constructor(private readonly redisPool: IORedisClientPool, private readonly identity: string) { }
+    constructor(private readonly redisPool: IORedisClientPool<TIORedisCommonCommands>, private readonly identity: string) { }
 
     public async add(key: string, sortId: number): Promise<boolean> {
         const token = this.redisPool.generateUniqueToken(this.identity);
         try {
             await this.redisPool.acquire(token);
-            const insertCount = await this.redisPool.run(token, ['zadd', this.identity, sortId, key]) as number;
+            const insertCount = await this.redisPool.run(token, ['zadd', this.identity, sortId.toString(), key]) as number;
             if (insertCount === 0) {
                 return false;
             }
@@ -111,7 +112,7 @@ class ExampleDistributedSortedSet implements IDistributedSortedSet<string> {
             await this.redisPool.acquire(token);
             const count = await this.redisPool.run(token, ['zcard', this.identity]) as number;
             if (count > 0) {
-                return await this.redisPool.run(token, ['zpopmin', this.identity, count]) as string[];
+                return await this.redisPool.run(token, ['zpopmin', this.identity, count.toString()]) as string[];
             }
             else {
                 return [];
@@ -125,8 +126,8 @@ class ExampleDistributedSortedSet implements IDistributedSortedSet<string> {
 
 const myIdentity = "ME";//`${process.pid}-${process.hrtime().toString()}`;
 const singleNodeRedisConnectionString = "redis://localhost:6379";
-const connectionInjector = () => IORedisClientPool.IORedisClientClusterFactory([singleNodeRedisConnectionString]);
-const redisPool = new IORedisClientPool(connectionInjector, 2);
+const connectionInjector = () => new Redis(singleNodeRedisConnectionString) as unknown as TIORedisCommonCommands;
+const redisPool = new IORedisClientPool<TIORedisCommonCommands>(connectionInjector, 2);
 const dSortedSet = new ExampleDistributedSortedSet(redisPool, `${myIdentity}-sorted-set`);
 const accumulatorList = new Map<string, ExampleAccumulator>();
 

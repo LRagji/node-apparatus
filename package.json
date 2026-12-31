@@ -41,14 +41,15 @@
   ],
   "homepage": "https://github.com/LRagji/node-apparatus#readme",
   "devDependencies": {
-    "@types/node": "^22.7.8",
-    "@types/sinon": "^17.0.4",
-    "c8": "^10.1.2",
+    "@types/node": "^26.6.12",
+    "@types/sinon": "^22.0.2",
+    "c8": "^12.0.0",
     "copyfiles": "^2.4.1",
-    "redis-abstraction": "^0.0.2",
-    "rimraf": "^6.0.1",
-    "sinon": "^21.0.0",
-    "typescript": "^5.6.3"
+    "ioredis": "^5.11.1",
+    "redis-abstraction": "^3.0.1",
+    "rimraf": "^6.1.7",
+    "sinon": "^22.1.0",
+    "typescript": "^7.1.2"
   },
   "files": [
     "dist/src/**"
