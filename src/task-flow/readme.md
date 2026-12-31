@@ -14,7 +14,7 @@ A framework for invoking abortable/cancellable coordinated tasks using explicit 
 Declare the task types for the registry on the engine, then register each task under its key:
 
 ```typescript
-import { TaskFlowExecutionEngine, type ITaskWithCheckpoints } from "./index.js";
+import { TaskFlowExecutionEngine, type ITaskWithCheckpoints } from "node-apparatus";
 
 type CounterTask = ITaskWithCheckpoints<number, { count: number }, number>;
 const counter: CounterTask = {
@@ -40,10 +40,17 @@ Both execution methods return either `TCompletedExecutionOutcome<TResult>` or `T
 
 Their request parameter accepts `TInputExecutionRequest<TInput>` or `TCheckpointExecutionRequest<TState>`, both of which are exported separately.
 
+Every task must implement `initialize`. For a task without state, use `undefined` as its state type and return `undefined` from `initialize`. Initialization runs for input requests, but not when resuming from a checkpoint.
 
 IMPORTANT:
 1. The framework can guarantee/control the cancellation between steps, but only the consumer can control how much work happens inside a single step.
 2. Input Serializable state cannot be mutated.
+
+## Checkpoint ownership
+
+The engine passes checkpoint state by reference; it does not clone or freeze it. `Readonly<TState>` is shallow, so TypeScript does not prevent mutation of nested values. Steps and callers must treat the entire state as immutable, including nested objects, and return new state rather than mutating it.
+
+Concurrent executions that resume from the same checkpoint share its state. If any participant may mutate state, provide an independent deep copy to each execution and do not mutate a checkpoint while it is in use. The copy must preserve the state values and types required by the task.
 
 ## Diagnostics
 

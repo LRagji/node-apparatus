@@ -12,7 +12,11 @@ import { DistributedWindow } from "./distributed-window/distributed-window.js";
 import { IAccumulator } from "./distributed-window/i-accumulator.js";
 import { IDistributedSortedSet } from "./distributed-window/i-distributed-sorted-set.js";
 import { DistributedAutoIncrementingPrimaryKey, primaryKeyType, uniqueIdType, insertResponseType, fetchResponseType } from "./distributed-auto-incrementing-primary-key/index.js";
-import { bucketFind, bucketFindBigInt } from "./bucket-algo/index.js";
+
+//Exports for task-flow module
+export * from "./task-flow/index.js";
+//Exports for bucket-algo module
+export * from "./bucket-algo/index.js"
 
 
 
@@ -36,7 +40,5 @@ export {
     primaryKeyType,
     uniqueIdType,
     insertResponseType,
-    fetchResponseType,
-    bucketFind,
-    bucketFindBigInt
+    fetchResponseType
 }

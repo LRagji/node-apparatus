@@ -105,7 +105,10 @@ export class TaskFlowExecutionEngine<TTasks extends { [K in keyof TTasks]: ITask
             }
             state = checkpoint.state;
         } else {
-            state = await task.initialize?.(request.input);
+            if (typeof task.initialize !== "function") {
+                throw new Error("Task initialization is required for input execution");
+            }
+            state = await task.initialize(request.input);
         }
 
         const context: IExecutionContext = {

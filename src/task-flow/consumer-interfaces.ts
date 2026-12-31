@@ -59,7 +59,7 @@ export interface ITaskWithCheckpoints<TInput, TState, TResult> {
     readonly type: string;
     readonly version: number;
 
-    initialize?(input: TInput): Promise<TState>;
+    initialize(input: TInput): Promise<TState>;
 
     step(
         state: Readonly<TState>,

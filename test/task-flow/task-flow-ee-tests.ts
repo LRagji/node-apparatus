@@ -447,6 +447,7 @@ describe("TaskFlowExecutionEngine", () => {
         const task: ITaskWithCheckpoints<void, number, void> = {
             type: "aborted-task",
             version: 1,
+            initialize: async () => { throw new Error("unexpected initialization"); },
             async step() {
                 throw new Error("unexpected step");
             },
@@ -634,6 +635,7 @@ describe("TaskFlowExecutionEngine", () => {
             const task: ITaskWithCheckpoints<void, undefined, void> = {
                 type: "test-task",
                 version: 1,
+                initialize: async () => undefined,
                 async step(state) {
                     stepCalls += 1;
                     return { state, done: true };
@@ -657,6 +659,7 @@ describe("TaskFlowExecutionEngine", () => {
         const task: ITaskWithCheckpoints<void, number, void> = {
             type: "test-task",
             version: 1,
+            initialize: async () => 0,
             async step(state) {
                 return { state, done: true };
             }
@@ -674,10 +677,11 @@ describe("TaskFlowExecutionEngine", () => {
         }
     });
 
-    it("supports a task without initialization or finalization", async () => {
+    it("supports a stateless task without finalization", async () => {
         const task: ITaskWithCheckpoints<void, undefined, string> = {
-            type: "no-hooks",
+            type: "stateless",
             version: 1,
+            initialize: async () => undefined,
             async step(state) {
                 assert.strictEqual(state, undefined);
                 return { state, done: true, result: "done" };
@@ -690,6 +694,25 @@ describe("TaskFlowExecutionEngine", () => {
         assert.deepStrictEqual(outcome, { status: "completed", result: "done" });
     });
 
+    it("rejects input execution when initialization is missing", async () => {
+        let stepped = false;
+        const task = {
+            type: "missing-initializer",
+            version: 1,
+            async step(state: number) {
+                stepped = true;
+                return { state, done: true };
+            }
+        };
+
+        await assert.rejects(
+            // @ts-expect-error Tasks must implement initialize.
+            new TaskFlowExecutionEngine().execute(task, { type: "input", input: 42 }, new AbortController().signal),
+            /Task initialization is required for input execution/
+        );
+        assert.strictEqual(stepped, false);
+    });
+
     it("records a failing step before propagating its error", async () => {
         const error = new Error("step failed");
         let records: IDiagnosticRecord[] | undefined;
@@ -697,6 +720,7 @@ describe("TaskFlowExecutionEngine", () => {
         const task: ITaskWithCheckpoints<void, undefined, void> = {
             type: "failing-task",
             version: 1,
+            initialize: async () => undefined,
             async step(_state, context, diagnostic) {
                 records = context.diagnosticRecords;
                 diagnostic?.logs.push("step failed");
@@ -730,6 +754,7 @@ describe("TaskFlowExecutionEngine", () => {
         const task: ITaskWithCheckpoints<void, undefined, void> = {
             type: "failing-step",
             version: 1,
+            initialize: async () => undefined,
             async step() {
                 throw error;
             },
@@ -775,6 +800,7 @@ describe("TaskFlowExecutionEngine", () => {
                 const task: ITaskWithCheckpoints<void, undefined, void> = {
                     type: "probe-error",
                     version: 1,
+                    initialize: async () => undefined,
                     async step(state, context) {
                         stepCalls += 1;
                         records = context.diagnosticRecords;
@@ -804,6 +830,7 @@ describe("TaskFlowExecutionEngine", () => {
         const task: ITaskWithCheckpoints<void, undefined, void> = {
             type: "zero-elapsed",
             version: 1,
+            initialize: async () => undefined,
             async step(state) {
                 return { state, done: true };
             },
