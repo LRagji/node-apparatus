@@ -33,6 +33,7 @@ A mix of common components needed for awesome node experience
 7. [distributed-time-window](https://github.com/LRagji/node-apparatus/blob/main/src/distributed-window/readme.md)
 8. [bucket-algo](https://github.com/LRagji/node-apparatus/blob/main/src/bucket-algo/readme.md)
 9. [task-flow](https://github.com/LRagji/node-apparatus/blob/main/src/task-flow/readme.md)
+10. [bounded-map](https://github.com/LRagji/node-apparatus/blob/main/src/bounded-map/readme.md)
 
 Many more to come
 

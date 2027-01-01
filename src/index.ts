@@ -12,6 +12,7 @@ import { DistributedWindow } from "./distributed-window/distributed-window.js";
 import { IAccumulator } from "./distributed-window/i-accumulator.js";
 import { IDistributedSortedSet } from "./distributed-window/i-distributed-sorted-set.js";
 import { DistributedAutoIncrementingPrimaryKey, primaryKeyType, uniqueIdType, insertResponseType, fetchResponseType } from "./distributed-auto-incrementing-primary-key/index.js";
+import { BoundedMap, BoundedMapPolicy } from "./bounded-map/index.js";
 
 //Exports for task-flow module
 export * from "./task-flow/index.js";
@@ -27,6 +28,8 @@ export {
     StatefulProxyManager,
     InjectableConstructor,
     SortedMap,
+    BoundedMap,
+    BoundedMapPolicy,
     SpinWaitLock,
     SequentialInvocationQueue,
     Serializable,
