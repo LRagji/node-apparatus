@@ -12,12 +12,15 @@ import { DistributedWindow } from "./distributed-window/distributed-window.js";
 import { IAccumulator } from "./distributed-window/i-accumulator.js";
 import { IDistributedSortedSet } from "./distributed-window/i-distributed-sorted-set.js";
 import { DistributedAutoIncrementingPrimaryKey, primaryKeyType, uniqueIdType, insertResponseType, fetchResponseType } from "./distributed-auto-incrementing-primary-key/index.js";
-import { BoundedMap, EBoundedMapPolicy } from "./bounded-map/index.js";
 
 //Exports for task-flow module
 export * from "./task-flow/index.js";
 //Exports for bucket-algo module
 export * from "./bucket-algo/index.js"
+//Exports for bigint-serializer module
+export * from "./bigint-serializer/index.js";
+//Exports for bounded-map module
+export * from "./bounded-map/index.js";
 
 
 
@@ -28,8 +31,6 @@ export {
     StatefulProxyManager,
     InjectableConstructor,
     SortedMap,
-    BoundedMap,
-    EBoundedMapPolicy,
     SpinWaitLock,
     SequentialInvocationQueue,
     Serializable,
