@@ -1,6 +1,6 @@
-import { BoundedMap, BoundedMapPolicy } from "../index.js";
+import { BoundedMap, EBoundedMapPolicy } from "../index.js";
 
-const map = new BoundedMap<string, number>(2, BoundedMapPolicy.REJECT);
+const map = new BoundedMap<string, number>(2, EBoundedMapPolicy.REJECT);
 map.set("a", 1).set("b", 2);
 
 try {

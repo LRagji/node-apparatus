@@ -11,9 +11,15 @@ when a new key is inserted into a full map:
 - `REJECT`: throw a `RangeError` without changing the map. Updating an existing
   key is still allowed.
 
-The map provides `size`, `set`, `get`, `has`, `delete`, `clear`, `keys`,
-`values`, `entries`, and iteration. Iteration follows insertion order, except
-that LRU accesses move the accessed entry to the end. `set` returns the map.
+`BoundedMap` extends the native `Map`, so it can be used wherever a `Map` is
+expected, including with `forEach` and `instanceof Map`. Iteration follows
+insertion order, except that LRU accesses move the accessed entry to the end.
+`set` returns the map.
+
+Use the instance's `set` and `get` methods to enforce the capacity and LRU
+policy. Calling native methods directly, such as `Map.prototype.set.call(map,
+key, value)`, bypasses the overrides and can violate the capacity; similarly,
+`Map.prototype.get.call(map, key)` does not refresh LRU order.
 
 ```typescript
 import { BoundedMap, BoundedMapPolicy } from "node-apparatus";

@@ -1,13 +1,13 @@
 import assert from "node:assert";
 import { describe, test } from "node:test";
-import { BoundedMap, BoundedMapPolicy } from "../../src/index.js";
+import { BoundedMap, EBoundedMapPolicy } from "../../src/index.js";
 
 describe("BoundedMap", () => {
     test("validates capacity and policy", () => {
         for (const capacity of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
             assert.throws(() => new BoundedMap(capacity), RangeError);
         }
-        assert.throws(() => new BoundedMap(1, "invalid" as BoundedMapPolicy), RangeError);
+        assert.throws(() => new BoundedMap(1, "invalid" as EBoundedMapPolicy), RangeError);
     });
 
     test("defaults to FIFO, preserving insertion order on reads and updates", () => {
@@ -22,7 +22,7 @@ describe("BoundedMap", () => {
     });
 
     test("LRU refreshes existing entries on get and set, including undefined values", () => {
-        const map = new BoundedMap<string | undefined, number | undefined>(2, BoundedMapPolicy.LRU);
+        const map = new BoundedMap<string | undefined, number | undefined>(2, EBoundedMapPolicy.LRU);
         map.set(undefined, undefined).set("b", 2);
         assert.strictEqual(map.get(undefined), undefined);
         map.set("c", 3);
@@ -40,7 +40,7 @@ describe("BoundedMap", () => {
     });
 
     test("reject policy allows updates but leaves the map unchanged on overflow", () => {
-        const map = new BoundedMap<string, number>(1, BoundedMapPolicy.REJECT);
+        const map = new BoundedMap<string, number>(1, EBoundedMapPolicy.REJECT);
         map.set("a", 1).set("a", 2);
         assert.throws(() => map.set("b", 3), RangeError);
         assert.deepStrictEqual([...map], [["a", 2]]);
@@ -59,5 +59,28 @@ describe("BoundedMap", () => {
         assert.deepStrictEqual([...map.keys()], [key]);
         assert.deepStrictEqual([...map.values()], ["value"]);
         assert.deepStrictEqual([...map.entries()], [[key, "value"]]);
+    });
+
+    test("is a native Map and works through the Map interface", () => {
+        const bounded = new BoundedMap<string, number>(2, EBoundedMapPolicy.LRU);
+        const map: Map<string, number> = bounded;
+        assert.ok(map instanceof Map);
+        assert.strictEqual(Object.prototype.toString.call(map), "[object Map]");
+        map.set("a", 1).set("b", 2);
+        assert.strictEqual(Map.prototype.get.call(map, "a"), 1);
+
+        const context = {};
+        const seen: Array<[string, number]> = [];
+        map.forEach(function (value, key, owner) {
+            assert.strictEqual(this, context);
+            assert.strictEqual(owner, bounded);
+            seen.push([key, value]);
+        }, context);
+        assert.deepStrictEqual(seen, [["a", 1], ["b", 2]]);
+
+        map.get("a");
+        map.set("c", 3);
+        assert.deepStrictEqual([...map], [["a", 1], ["c", 3]]);
+        assert.deepStrictEqual([...new Map(map)], [["a", 1], ["c", 3]]);
     });
 });
