@@ -1,0 +1,192 @@
+import assert from "node:assert";
+import { describe, it } from "node:test";
+import {
+    HRW,
+    IngesterTask,
+    TaskFlowExecutionEngine,
+    type IConfig,
+    type ISample,
+    type ISerializedState,
+    type ITileResolver,
+    type IUpsertTileDataResult,
+    type IUpsertTileOperation
+} from "../../src/index.js";
+
+const config: IConfig = {
+    shardPrefix: "tile",
+    tileTagSizeCount: 10n,
+    timeTagSizeInMilliseconds: 100n,
+    shardNameWeightMap: new Map([["shard-a", 1], ["shard-b", 1]])
+};
+
+const resolver: ITileResolver = {
+    resolveTileName: (prefix, tagId, time) => `${prefix}-${tagId / 10n}-${time / 100n}`
+};
+
+function sample(tagId: bigint, time: bigint, value: number): ISample {
+    return { tagId, time, value, meta: [new Uint8Array([value])] };
+}
+
+describe("IngesterTask", () => {
+    it("completes empty input without calling the resolver or upsert", async () => {
+        const task = new IngesterTask(config, {
+            resolveTileName: () => { throw new Error("unexpected resolver call"); }
+        }, {
+            upsertTileData: async () => { throw new Error("unexpected upsert"); }
+        });
+        const outcome = await new TaskFlowExecutionEngine().execute(
+            task, { type: "input", input: { samples: [], idempotencyKey: "empty" } },
+            new AbortController().signal
+        );
+        assert.deepStrictEqual(outcome, { status: "completed", result: { failedSamples: [] } });
+    });
+
+    it("groups samples by tile, routes all tiles, and reports failed samples", async () => {
+        const samples = [sample(1n, 10n, 1), sample(2n, 20n, 2), sample(11n, 120n, 3)];
+        const calls: Array<{
+            shard: string;
+            tiles: ReadonlyMap<string, ISample[]>;
+            version: bigint;
+            token: string;
+            key: string;
+        }> = [];
+        const upsert: IUpsertTileOperation = {
+            async upsertTileData(shard, tiles, version, token, key) {
+                calls.push({ shard, tiles, version, token, key });
+                return { invocationToken: token, failedSamples: tiles.get("tile-1-1") ?? [] };
+            }
+        };
+        const task = new IngesterTask(config, resolver, upsert);
+        const state = await task.initialize({ samples, idempotencyKey: "batch-1" });
+        const context = { signal: new AbortController().signal };
+        const mapped = await task.step(state, context);
+
+        assert.strictEqual(mapped.done, false);
+        assert.deepStrictEqual(mapped.state.tileToSampleIndexMap, [
+            ["tile-0-0", [0, 1]], ["tile-1-1", [2]]
+        ]);
+        assert.deepStrictEqual(state.tileToSampleIndexMap, []);
+        const result = await task.step(mapped.state, context);
+
+        assert.strictEqual(result.done, true);
+        assert.deepStrictEqual(result.result, { failedSamples: [samples[2]] });
+        assert.deepStrictEqual(mapped.state.failedSamples, []);
+        assert.deepStrictEqual(result.state.tileToSampleIndexMap, []);
+        assert.deepStrictEqual(result.state.shardToTileMap, []);
+        assert.strictEqual(calls.length, mapped.state.shardToTileMap.length);
+        const received = new Map<string, ISample[]>();
+        for (const call of calls) {
+            assert.strictEqual(call.version, state.mvccVersion);
+            assert.strictEqual(call.key, "batch-1");
+            for (const [tile, tileSamples] of call.tiles) {
+                assert.strictEqual(call.shard, HRW(tile, config.shardNameWeightMap));
+                assert.strictEqual(received.has(tile), false);
+                received.set(tile, tileSamples);
+            }
+        }
+        assert.deepStrictEqual(received.get("tile-0-0"), samples.slice(0, 2));
+        assert.deepStrictEqual(received.get("tile-1-1"), samples.slice(2));
+        assert.strictEqual(received.size, 2);
+    });
+
+    it("checkpoints completed shards on abort and retries only pending shards", async () => {
+        const samples = [sample(1n, 10n, 1), sample(11n, 120n, 2)];
+        const calls: Array<[string, string]> = [];
+        let finishA: (result: IUpsertTileDataResult) => void;
+        let finishB: (result: IUpsertTileDataResult) => void;
+        let retry = false;
+        const upsert: IUpsertTileOperation = {
+            upsertTileData(shard, _tiles, _version, token) {
+                calls.push([shard, token]);
+                if (retry) {
+                    return Promise.resolve({ invocationToken: token, failedSamples: [samples[1]] });
+                }
+                return new Promise(resolve => {
+                    if (shard === "shard-a") finishA = resolve;
+                    else finishB = resolve;
+                });
+            }
+        };
+        const task = new IngesterTask(config, resolver, upsert);
+        const state: ISerializedState = {
+            mvccVersion: 123n,
+            samples,
+            tileToSampleIndexMap: [["tile-a", [0]], ["tile-b", [1]]],
+            shardToTileMap: [["shard-a", ["tile-a"]], ["shard-b", ["tile-b"]]],
+            currentStep: 1,
+            failedSamples: [],
+            idempotencyKey: "batch-2"
+        };
+        const engine = new TaskFlowExecutionEngine();
+        const controller = new AbortController();
+        const running = engine.execute(task, {
+            type: "checkpoint",
+            checkpoint: { taskType: task.type, taskVersion: task.version, state }
+        }, controller.signal);
+        assert.deepStrictEqual(calls, [["shard-a", "0"], ["shard-b", "1"]]);
+        controller.abort();
+        finishA({ invocationToken: "0", failedSamples: [samples[0]] });
+        const suspended = await running;
+        assert.strictEqual(suspended.status, "suspended");
+        if (suspended.status !== "suspended") throw new Error("Expected suspended outcome");
+        assert.deepStrictEqual(suspended.checkpoint.state.shardToTileMap, [["shard-b", ["tile-b"]]]);
+        assert.deepStrictEqual(suspended.checkpoint.state.tileToSampleIndexMap, [["tile-b", [1]]]);
+        assert.deepStrictEqual(suspended.checkpoint.state.failedSamples, [samples[0]]);
+        assert.deepStrictEqual(state.failedSamples, []);
+        assert.deepStrictEqual(state.shardToTileMap, [["shard-a", ["tile-a"]], ["shard-b", ["tile-b"]]]);
+
+        finishB({ invocationToken: "1", failedSamples: [] });
+        retry = true;
+        const completed = await engine.execute(task, {
+            type: "checkpoint", checkpoint: suspended.checkpoint
+        }, new AbortController().signal);
+        assert.deepStrictEqual(calls, [["shard-a", "0"], ["shard-b", "1"], ["shard-b", "0"]]);
+        assert.deepStrictEqual(completed, {
+            status: "completed", result: { failedSamples: samples }
+        });
+    });
+
+    it("collects out-of-order shard results without losing failures", async () => {
+        const samples = [sample(1n, 10n, 1), sample(11n, 120n, 2)];
+        const pending = new Map<string, () => void>();
+        const task = new IngesterTask(config, resolver, {
+            upsertTileData(shard, tiles, _version, token) {
+                return new Promise(resolve => {
+                    pending.set(shard, () => resolve({
+                        invocationToken: token,
+                        failedSamples: [...tiles.values()].flat()
+                    }));
+                });
+            }
+        });
+        const state: ISerializedState = {
+            mvccVersion: 123n,
+            samples,
+            tileToSampleIndexMap: [["tile-a", [0]], ["tile-b", [1]]],
+            shardToTileMap: [["shard-a", ["tile-a"]], ["shard-b", ["tile-b"]]],
+            currentStep: 1,
+            failedSamples: [],
+            idempotencyKey: "out-of-order"
+        };
+        const running = task.step(state, { signal: new AbortController().signal });
+        assert.strictEqual(pending.size, 2);
+        pending.get("shard-b")!();
+        await Promise.resolve();
+        pending.get("shard-a")!();
+        const result = await running;
+        assert.strictEqual(result.done, true);
+        assert.deepStrictEqual(result.result, { failedSamples: [samples[1], samples[0]] });
+        assert.deepStrictEqual(state.failedSamples, []);
+    });
+
+    it("propagates upsert failures", async () => {
+        const error = new Error("upsert failed");
+        const task = new IngesterTask(config, resolver, {
+            upsertTileData: async () => { throw error; }
+        });
+        await assert.rejects(new TaskFlowExecutionEngine().execute(task, {
+            type: "input",
+            input: { samples: [sample(1n, 10n, 1)], idempotencyKey: "failed" }
+        }, new AbortController().signal), error);
+    });
+});

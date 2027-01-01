@@ -21,6 +21,8 @@ export * from "./bucket-algo/index.js"
 export * from "./bigint-serializer/index.js";
 //Exports for bounded-map module
 export * from "./bounded-map/index.js";
+//Exports for timeseries module
+export * from "./timeseries/index.js";
 
 
 
