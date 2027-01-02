@@ -28,7 +28,7 @@ const resolver: ITileResolver = {
     }
 };
 
-class InMemoryUpsert implements ITileOperations {
+class InMemoryUpsert implements Pick<ITileOperations, "upsertTileData"> {
     readonly stored = new Map<string, Map<string, ISample[]>>();
     private readonly completed = new Set<string>();
 
