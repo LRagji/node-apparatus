@@ -1,8 +1,8 @@
 
 export interface IConfig {
     logicalTilePrefix: string;
-    tileTagSizeCount: bigint;
-    tileTimeSizeInMilliseconds: bigint;
+    tileSizeX: bigint;
+    tileSizeY: bigint;
     shardNameWeightMap: Map<string, number>;
 }
 

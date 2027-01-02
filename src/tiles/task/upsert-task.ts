@@ -1,33 +1,34 @@
-import { BoundedMap, EBoundedMapPolicy } from "../bounded-map";
-import { HRW } from "../bucket-algo";
-import { IDiagnostic, IExecutionContext, IStepResult, ITaskWithCheckpoints } from "../task-flow";
-import { IConfig } from "./common/i-config";
-import { IIdempotencyKey } from "./common/i-idempotency-key";
-import { ISample } from "./common/i-sample";
-import { ITileResolver } from "./common/i-tile-resolver";
-import { ITileOperations } from "./common/i-tile-operation";
+import { BoundedMap, EBoundedMapPolicy } from "../../bounded-map";
+import { HRW } from "../../bucket-algo";
+import { IDiagnostic, IExecutionContext, IStepResult, ITaskWithCheckpoints } from "../../task-flow";
+import { IConfig } from "../common/i-config";
+import { IIdempotencyKey } from "../common/i-idempotency-key";
+import { ITileRecord } from "../common/i-tile-record";
+import { ITileResolver } from "../common/i-tile-resolver";
+import { ITileOperations } from "../common/i-tile-operation";
 
 
-export interface IIngesterSerializedState {
+export interface IUpsertSerializedState<TRecord extends ITileRecord = ITileRecord> {
     mvccVersion: bigint;
-    samples: ISample[];
-    tileToSampleIndexMap: Array<[string, number[]]>;
+    records: TRecord[];
+    tileToRecordIndexMap: Array<[string, number[]]>;
     shardToTileMap: Array<[string, string[]]>;
     currentStep: number;
-    failedSamples: ISample[];
+    failedRecords: TRecord[];
     idempotencyKey: IIdempotencyKey;
 }
 
-export interface IIngesterInput {
-    samples: ISample[];
+export interface IUpsertInput<TRecord extends ITileRecord = ITileRecord> {
+    records: TRecord[];
     idempotencyKey: IIdempotencyKey;
 }
 
-export interface IIngesterOutput {
-    failedSamples: ISample[];
+export interface IUpsertOutput<TRecord extends ITileRecord = ITileRecord> {
+    failedRecords: TRecord[];
 }
 
-export class IngesterTask implements ITaskWithCheckpoints<IIngesterInput, IIngesterSerializedState, IIngesterOutput> {
+export class UpsertTask<TRecord extends ITileRecord = ITileRecord>
+    implements ITaskWithCheckpoints<IUpsertInput<TRecord>, IUpsertSerializedState<TRecord>, IUpsertOutput<TRecord>> {
 
     public readonly type: string = "IngesterTask";
     public readonly version: number = 1;
@@ -35,25 +36,25 @@ export class IngesterTask implements ITaskWithCheckpoints<IIngesterInput, IInges
     constructor(
         private readonly config: IConfig,
         private readonly tileResolver: ITileResolver,
-        private readonly upsertTileOperation: Pick<ITileOperations, "upsertTileData">,
+        private readonly upsertTileOperation: Pick<ITileOperations<TRecord>, "upsertTileData">,
         private readonly HRWCache = new BoundedMap<string, number>(1000_000, EBoundedMapPolicy.LRU)
     ) { }
 
-    public async initialize(input: IIngesterInput): Promise<IIngesterSerializedState> {
+    public async initialize(input: IUpsertInput<TRecord>): Promise<IUpsertSerializedState<TRecord>> {
         return {
             mvccVersion: BigInt(Date.now()),
-            samples: input.samples,
-            tileToSampleIndexMap: new Array<[string, number[]]>(),//Not a map cause this has to be serializable
+            records: input.records,
+            tileToRecordIndexMap: new Array<[string, number[]]>(),//Not a map cause this has to be serializable
             shardToTileMap: new Array<[string, string[]]>(),
             currentStep: 0,
-            failedSamples: [],
+            failedRecords: [],
             idempotencyKey: { ...input.idempotencyKey }
-        } as IIngesterSerializedState;
+        };
     }
 
-    public async step(state: Readonly<IIngesterSerializedState>, context: IExecutionContext, diagnostic?: IDiagnostic): Promise<IStepResult<IIngesterSerializedState, IIngesterOutput>> {
+    public async step(state: Readonly<IUpsertSerializedState<TRecord>>, context: IExecutionContext, diagnostic?: IDiagnostic): Promise<IStepResult<IUpsertSerializedState<TRecord>, IUpsertOutput<TRecord>>> {
         //STEPS
-        //1. Iterate over the samples and populate the tileMap accordingly.
+        //1. Iterate over the records and populate the tileMap accordingly.
         //1.5. Process tileMap and determine which tiles belong to this shard using HRW
         //2. Process it accordingly.
 
@@ -61,8 +62,8 @@ export class IngesterTask implements ITaskWithCheckpoints<IIngesterInput, IInges
         if (state.currentStep === 0) {
             const tileMap = new Map<string, number[]>();
             const shardToTileMap = new Map<string, string[]>();
-            for (const [index, sample] of state.samples.entries()) {
-                const tileName = this.tileResolver.resolveTileName(this.config.logicalTilePrefix, sample.tagId, sample.time, this.config.tileTagSizeCount, this.config.tileTimeSizeInMilliseconds);
+            for (const [index, record] of state.records.entries()) {
+                const tileName = this.tileResolver.resolveTileName(this.config.logicalTilePrefix, record.dimensionX, record.dimensionY, this.config.tileSizeX, this.config.tileSizeY);
                 if (!tileMap.has(tileName)) {
                     tileMap.set(tileName, []);
                     //Map tile to correct shards.
@@ -77,26 +78,26 @@ export class IngesterTask implements ITaskWithCheckpoints<IIngesterInput, IInges
             //Forcing a yield here as this state should be serialized and returned.
             return {
                 done: tileMap.size === 0,
-                state: { ...state, tileToSampleIndexMap: Array.from(tileMap.entries()), currentStep: 1, shardToTileMap: Array.from(shardToTileMap.entries()) },
-                result: { failedSamples: new Array<ISample>() }
+                state: { ...state, tileToRecordIndexMap: Array.from(tileMap.entries()), currentStep: 1, shardToTileMap: Array.from(shardToTileMap.entries()) },
+                result: { failedRecords: new Array<TRecord>() }
             }
         }
         //Step2 - Shard Tile Mapping
         if (state.currentStep === 1) {
-            const tileMap = new Map(state.tileToSampleIndexMap);
+            const tileMap = new Map(state.tileToRecordIndexMap);
             const shardToTileMap = new Map(state.shardToTileMap);
-            const failedSamples: ISample[] = Array.from(state.failedSamples) ?? [];
+            const failedRecords: TRecord[] = Array.from(state.failedRecords);
             const promiseHandles = new Map(Array.from(shardToTileMap, ([shardName, tileNames]) => {
-                const tileSampleMap = new Map<string, ISample[]>();
+                const tileRecordMap = new Map<string, TRecord[]>();
                 for (const tileName of tileNames) {
-                    const sampleIndexList = tileMap.get(tileName) || [];
-                    tileSampleMap.set(tileName, sampleIndexList.map(i => state.samples[i]));
+                    const recordIndexList = tileMap.get(tileName) || [];
+                    tileRecordMap.set(tileName, recordIndexList.map(i => state.records[i]));
                 }
                 return [
                     shardName,
                     Promise.resolve()
                         .then(() => this.upsertTileOperation.upsertTileData(
-                            shardName, tileSampleMap, state.mvccVersion, { ...state.idempotencyKey }
+                            shardName, tileRecordMap, state.mvccVersion, { ...state.idempotencyKey }
                         ))
                         .then(result => ({ shardName, result }))
                 ];
@@ -113,7 +114,7 @@ export class IngesterTask implements ITaskWithCheckpoints<IIngesterInput, IInges
                 for (const tileName of shardTiles) {
                     tileMap.delete(tileName);
                 }
-                failedSamples.push(...completed.result);
+                failedRecords.push(...completed.result);
                 if (context.signal.aborted) break;
             }
 
@@ -121,11 +122,11 @@ export class IngesterTask implements ITaskWithCheckpoints<IIngesterInput, IInges
                 done: promiseHandles.size === 0,
                 state: {
                     ...state,
-                    failedSamples,
-                    tileToSampleIndexMap: Array.from(tileMap.entries()),
+                    failedRecords,
+                    tileToRecordIndexMap: Array.from(tileMap.entries()),
                     shardToTileMap: Array.from(shardToTileMap.entries())
                 },
-                result: { failedSamples }
+                result: { failedRecords }
             }
         }
     }

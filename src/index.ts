@@ -23,8 +23,8 @@ export * from "./bigint-serializer/index.js";
 export * from "./bounded-map/index.js";
 //Exports for delay module
 export * from "./delay/index.js";
-//Exports for timeseries module
-export * from "./timeseries/index.js";
+//Exports for tiles module
+export * from "./tiles/index.js";
 
 
 
