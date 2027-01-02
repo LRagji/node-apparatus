@@ -1,10 +1,10 @@
 import { BoundedMap, EBoundedMapPolicy } from "../bounded-map";
 import { HRW } from "../bucket-algo";
 import { IDiagnostic, IExecutionContext, IStepResult, ITaskWithCheckpoints } from "../task-flow";
-import { IConfig } from "./i-config";
-import { IIdempotencyKey } from "./i-idempotency-key";
-import { ISample } from "./i-sample";
-import { ITileResolver } from "./i-tile-resolver";
+import { IConfig } from "./common/i-config";
+import { IIdempotencyKey } from "./common/i-idempotency-key";
+import { ISample } from "./common/i-sample";
+import { ITileResolver } from "./common/i-tile-resolver";
 import { IUpsertTileOperation } from "./i-upsert-tile-operation";
 
 

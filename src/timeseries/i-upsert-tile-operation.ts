@@ -1,5 +1,5 @@
-import { IIdempotencyKey } from "./i-idempotency-key"
-import { ISample } from "./i-sample"
+import { IIdempotencyKey } from "./common/i-idempotency-key"
+import { ISample } from "./common/i-sample"
 
 export interface IUpsertTileDataResult {
     invocationToken: string,

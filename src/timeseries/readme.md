@@ -4,6 +4,6 @@
 The key is retained as an object in checkpoints and passed to each
 `IUpsertTileOperation` so implementations can deduplicate retries per shard.
 
-The checkpoint format is version 2. Version 1 checkpoints contain a string
-key and are rejected; migrate or complete them with the previous version
-before resuming with this version.
+The current task version is 1. Older version 1 checkpoints may contain a
+string key, but the engine checks only the task version, not the key's shape.
+Migrate those keys to `IIdempotencyKey` before resuming.

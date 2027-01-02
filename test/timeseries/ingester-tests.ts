@@ -201,7 +201,7 @@ describe("IngesterTask", () => {
         }, new AbortController().signal), error);
     });
 
-    it("snapshots the input key and rejects checkpoints with the old format version", async () => {
+    it("snapshots the input key and rejects checkpoints with a different version", async () => {
         const task = new IngesterTask(config, resolver, {
             upsertTileData: async (_shard, _tiles, _version, token) => ({ invocationToken: token, failedSamples: [] })
         });
@@ -211,7 +211,7 @@ describe("IngesterTask", () => {
         assert.deepStrictEqual(state.idempotencyKey, { producer: "producer", counter: 1 });
         await assert.rejects(new TaskFlowExecutionEngine().execute(task, {
             type: "checkpoint",
-            checkpoint: { taskType: task.type, taskVersion: 1, state }
+            checkpoint: { taskType: task.type, taskVersion: task.version + 1, state }
         }, new AbortController().signal), /Incompatible checkpoint/);
     });
 });
