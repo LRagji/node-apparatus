@@ -1,3 +1,4 @@
+import { IIdempotencyKey } from "./i-idempotency-key"
 import { ISample } from "./i-sample"
 
 export interface IUpsertTileDataResult {
@@ -11,6 +12,6 @@ export interface IUpsertTileOperation {
         tileNameToSamplesMap: Readonly<Map<string, ISample[]>>,
         mvccVersion: bigint,
         invocationToken: string,
-        idempotencyKey: string)
+        idempotencyKey: IIdempotencyKey)
         : Promise<IUpsertTileDataResult>
 }

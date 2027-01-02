@@ -6,6 +6,7 @@ import {
     IngesterTask,
     IIngesterSerializedState,
     type IConfig,
+    type IIdempotencyKey,
     type ISample,
     type ITileResolver,
     type IUpsertTileOperation
@@ -36,12 +37,12 @@ class InMemoryUpsert implements IUpsertTileOperation {
         tiles: ReadonlyMap<string, ISample[]>,
         _version: bigint,
         invocationToken: string,
-        idempotencyKey: string
+        idempotencyKey: IIdempotencyKey
     ) {
         const minLatency = 500;
         const maxLatency = 1500;
         await boundedRandomDelay(minLatency, maxLatency); // Simulating random network or database latency
-        const operationKey = JSON.stringify([idempotencyKey, shardName]);
+        const operationKey = JSON.stringify([idempotencyKey.producer, idempotencyKey.counter, shardName]);
         if (!this.completed.has(operationKey)) {
             let shard = this.stored.get(shardName);
             if (!shard) {
@@ -71,6 +72,7 @@ async function main(): Promise<void> {
 
     let outcome: TSuspendedExecutionOutcome<IIngesterSerializedState> | TCompletedExecutionOutcome<IIngesterOutput>;
     let functionParameter: TInputExecutionRequest<IIngesterInput> | TCheckpointExecutionRequest<IIngesterSerializedState>;
+    let stepCounter = 0;
     do {
         if (outcome !== undefined && outcome != null) {
             //Continuation from previous suspended execution
@@ -87,8 +89,10 @@ async function main(): Promise<void> {
             } as TInputExecutionRequest<IIngesterInput>;
         }
         const abortSignal = AbortSignal.timeout(100);
-        console.dir(functionParameter);
+        console.log(`Function(${stepCounter}) parameter:`);
+        console.dir(functionParameter, { depth: null });
         outcome = await engine.registeredExecute(ingesterTaskKey, functionParameter, abortSignal);
+        stepCounter++;
     }
     while (outcome.status === "suspended")
 

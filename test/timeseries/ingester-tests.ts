@@ -4,6 +4,8 @@ import {
     HRW,
     IngesterTask,
     TaskFlowExecutionEngine,
+    deserializeBigInt,
+    serializeBigInt,
     type IConfig,
     type IIdempotencyKey,
     type ISample,
@@ -51,7 +53,7 @@ describe("IngesterTask", () => {
             tiles: ReadonlyMap<string, ISample[]>;
             version: bigint;
             token: string;
-            key: string;
+            key: IIdempotencyKey;
         }> = [];
         const upsert: IUpsertTileOperation = {
             async upsertTileData(shard, tiles, version, token, key) {
@@ -61,6 +63,7 @@ describe("IngesterTask", () => {
         };
         const task = new IngesterTask(config, resolver, upsert);
         const state = await task.initialize({ samples, idempotencyKey });
+        assert.deepStrictEqual(state.idempotencyKey, idempotencyKey);
         const context = { signal: new AbortController().signal };
         const mapped = await task.step(state, context);
 
@@ -80,7 +83,7 @@ describe("IngesterTask", () => {
         const received = new Map<string, ISample[]>();
         for (const call of calls) {
             assert.strictEqual(call.version, state.mvccVersion);
-            assert.strictEqual(call.key, JSON.stringify(idempotencyKey));
+            assert.deepStrictEqual(call.key, idempotencyKey);
             for (const [tile, tileSamples] of call.tiles) {
                 assert.strictEqual(call.shard, HRW(tile, config.shardNameWeightMap));
                 assert.strictEqual(received.has(tile), false);
@@ -93,14 +96,16 @@ describe("IngesterTask", () => {
     });
 
     it("checkpoints completed shards on abort and retries only pending shards", async () => {
-        const samples = [sample(1n, 10n, 1), sample(11n, 120n, 2)];
+        const samples = [sample(1n, 10n, 1), sample(11n, 120n, 2)].map(s => ({ ...s, meta: [] }));
         const calls: Array<[string, string]> = [];
+        const keys: IIdempotencyKey[] = [];
         let finishA: (result: IUpsertTileDataResult) => void;
         let finishB: (result: IUpsertTileDataResult) => void;
         let retry = false;
         const upsert: IUpsertTileOperation = {
-            upsertTileData(shard, _tiles, _version, token) {
+            upsertTileData(shard, _tiles, _version, token, key) {
                 calls.push([shard, token]);
+                keys.push(key);
                 if (retry) {
                     return Promise.resolve({ invocationToken: token, failedSamples: [samples[1]] });
                 }
@@ -118,7 +123,7 @@ describe("IngesterTask", () => {
             shardToTileMap: [["shard-a", ["tile-a"]], ["shard-b", ["tile-b"]]],
             currentStep: 1,
             failedSamples: [],
-            idempotencyKey: "batch-2"
+            idempotencyKey
         };
         const engine = new TaskFlowExecutionEngine();
         const controller = new AbortController();
@@ -135,15 +140,18 @@ describe("IngesterTask", () => {
         assert.deepStrictEqual(suspended.checkpoint.state.shardToTileMap, [["shard-b", ["tile-b"]]]);
         assert.deepStrictEqual(suspended.checkpoint.state.tileToSampleIndexMap, [["tile-b", [1]]]);
         assert.deepStrictEqual(suspended.checkpoint.state.failedSamples, [samples[0]]);
+        assert.deepStrictEqual(suspended.checkpoint.state.idempotencyKey, idempotencyKey);
         assert.deepStrictEqual(state.failedSamples, []);
         assert.deepStrictEqual(state.shardToTileMap, [["shard-a", ["tile-a"]], ["shard-b", ["tile-b"]]]);
 
         finishB({ invocationToken: "1", failedSamples: [] });
         retry = true;
+        const restoredCheckpoint = deserializeBigInt<typeof suspended.checkpoint>(serializeBigInt(suspended.checkpoint));
         const completed = await engine.execute(task, {
-            type: "checkpoint", checkpoint: suspended.checkpoint
+            type: "checkpoint", checkpoint: restoredCheckpoint
         }, new AbortController().signal);
         assert.deepStrictEqual(calls, [["shard-a", "0"], ["shard-b", "1"], ["shard-b", "0"]]);
+        assert.deepStrictEqual(keys, [idempotencyKey, idempotencyKey, idempotencyKey]);
         assert.deepStrictEqual(completed, {
             status: "completed", result: { failedSamples: samples }
         });
@@ -169,7 +177,7 @@ describe("IngesterTask", () => {
             shardToTileMap: [["shard-a", ["tile-a"]], ["shard-b", ["tile-b"]]],
             currentStep: 1,
             failedSamples: [],
-            idempotencyKey: "out-of-order"
+            idempotencyKey
         };
         const running = task.step(state, { signal: new AbortController().signal });
         assert.strictEqual(pending.size, 2);
@@ -191,5 +199,19 @@ describe("IngesterTask", () => {
             type: "input",
             input: { samples: [sample(1n, 10n, 1)], idempotencyKey }
         }, new AbortController().signal), error);
+    });
+
+    it("snapshots the input key and rejects checkpoints with the old format version", async () => {
+        const task = new IngesterTask(config, resolver, {
+            upsertTileData: async (_shard, _tiles, _version, token) => ({ invocationToken: token, failedSamples: [] })
+        });
+        const key = { producer: "producer", counter: 1 };
+        const state = await task.initialize({ samples: [], idempotencyKey: key });
+        key.counter = 2;
+        assert.deepStrictEqual(state.idempotencyKey, { producer: "producer", counter: 1 });
+        await assert.rejects(new TaskFlowExecutionEngine().execute(task, {
+            type: "checkpoint",
+            checkpoint: { taskType: task.type, taskVersion: 1, state }
+        }, new AbortController().signal), /Incompatible checkpoint/);
     });
 });

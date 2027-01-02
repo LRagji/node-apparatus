@@ -15,7 +15,7 @@ export interface IIngesterSerializedState {
     shardToTileMap: Array<[string, string[]]>;
     currentStep: number;
     failedSamples: ISample[];
-    idempotencyKey: string;
+    idempotencyKey: IIdempotencyKey;
 }
 
 export interface IIngesterInput {
@@ -47,7 +47,7 @@ export class IngesterTask implements ITaskWithCheckpoints<IIngesterInput, IInges
             shardToTileMap: new Array<[string, string[]]>(),
             currentStep: 0,
             failedSamples: [],
-            idempotencyKey: JSON.stringify(input.idempotencyKey)
+            idempotencyKey: { ...input.idempotencyKey }
         } as IIngesterSerializedState;
     }
 
