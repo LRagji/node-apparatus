@@ -6,6 +6,7 @@ import { IIdempotencyKey } from "../common/i-idempotency-key";
 import { ITileRecord } from "../common/i-tile-record";
 import { ITileResolver } from "../common/i-tile-resolver";
 import { ITileOperations } from "../common/i-tile-operation";
+import { BucketTileResolver } from "../defaults/bucket-tile-resolver";
 
 
 export interface IUpsertSerializedState<TRecord extends ITileRecord = ITileRecord> {
@@ -36,9 +37,9 @@ export class UpsertTask<TRecord extends ITileRecord = ITileRecord>
 
     constructor(
         config: IConfig,
-        private readonly tileResolver: ITileResolver,
         private readonly upsertTileOperation: Pick<ITileOperations<TRecord>, "upsertTileData">,
-        private readonly HRWCache = new BoundedMap<string, number>(1000_000, EBoundedMapPolicy.LRU)
+        private readonly HRWCache = new BoundedMap<string, number>(1000_000, EBoundedMapPolicy.LRU),
+        private readonly tileResolver: ITileResolver = new BucketTileResolver()
     ) {
         this.config = deriveConfig(config);
     }

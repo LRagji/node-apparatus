@@ -1,5 +1,6 @@
 export { UpsertTask } from "./task/upsert-task.js";
 export { QueryRangeTask } from "./task/query-range-task.js";
+export { BucketTileResolver } from "./defaults/bucket-tile-resolver.js";
 export type { IQueryRangeInput, IQueryRangeOutput, IQueryRangeSerializedState } from "./task/query-range-task.js";
 export type { IUpsertInput, IUpsertOutput, IUpsertSerializedState } from "./task/upsert-task.js";
 export type { IConfig, IDerivedConfig } from "./common/i-config.js";

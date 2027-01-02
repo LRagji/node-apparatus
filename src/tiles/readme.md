@@ -31,8 +31,32 @@ that resolver and HRW to route tiles to shards. The prefix alone does not
 isolate tenants with identical tile sizes; include tenant identity in the
 resolver or use separate storage where needed.
 
+[`BucketTileResolver`](./defaults/bucket-tile-resolver.ts) is the default
+resolver for both tasks. It maps each coordinate to its bucket start and names
+the tile as `prefix:bucket0:bucket1:...`. It rejects negative coordinates,
+non-positive tile sizes, and empty or mismatched dimension counts. Omit the
+resolver argument to use it, or supply an `ITileResolver` as the fourth
+argument (after the optional HRW cache) to customize naming. For example, a
+tenant-specific resolver can wrap the default:
+
+```typescript
+import { BucketTileResolver, type ITileResolver } from "node-apparatus";
+
+const buckets = new BucketTileResolver();
+const tenantResolver: ITileResolver = {
+    resolveTileName(prefix, coordinates, tileSizes) {
+        return `tenant-1:${buckets.resolveTileName(prefix, coordinates, tileSizes)}`;
+    }
+};
+```
+
+For example, use `new UpsertTask(config, operations, undefined, tenantResolver)`
+to select it while retaining the default cache. The query task uses the same
+argument order. Existing callers must update to this constructor order.
+
 Keep the dimension order, tile sizes, resolver, and shard configuration
-consistent between operations and when resuming checkpoints.
+consistent between operations and when resuming checkpoints. Changing the
+resolver can change tile names and shard placement.
 
 ## Upserts
 
@@ -63,8 +87,8 @@ or high-dimensional queries; callers should bound their query ranges.
 
 ```typescript
 import {
-    QueryRangeTask, UpsertTask, TaskFlowExecutionEngine, bucketFindBigInt,
-    type IConfig, type ITileOperations, type ITileRecord, type ITileResolver
+    QueryRangeTask, UpsertTask, TaskFlowExecutionEngine,
+    type IConfig, type ITileOperations, type ITileRecord
 } from "node-apparatus";
 
 interface SensorRecord extends ITileRecord {
@@ -76,15 +100,10 @@ const config: IConfig = {
     tileSizes: [10n, 100n, 5n],
     shardNameWeightMap: new Map([["shard-a", 1]])
 };
-const resolver: ITileResolver = {
-    resolveTileName(prefix, coordinates, tileSizes) {
-        return `tenant-1:${prefix}:${coordinates.map((value, i) => bucketFindBigInt(value, tileSizes[i])).join(":")}`;
-    }
-};
 declare const operations: ITileOperations<SensorRecord>;
 
-const upsert = new UpsertTask<SensorRecord>(config, resolver, operations);
-const query = new QueryRangeTask<SensorRecord>(config, resolver, operations);
+const upsert = new UpsertTask<SensorRecord>(config, operations);
+const query = new QueryRangeTask<SensorRecord>(config, operations);
 const engine = new TaskFlowExecutionEngine<{
     upsert: UpsertTask<SensorRecord>;
     query: QueryRangeTask<SensorRecord>;

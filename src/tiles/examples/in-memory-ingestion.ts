@@ -1,4 +1,4 @@
-import { boundedRandomDelay, bucketFindBigInt } from "../../index.js";
+import { boundedRandomDelay } from "../../index.js";
 import { TaskFlowExecutionEngine, TCheckpointExecutionRequest, TCompletedExecutionOutcome, TInputExecutionRequest, TSuspendedExecutionOutcome } from "../../task-flow/index.js";
 import {
     IUpsertInput,
@@ -8,7 +8,6 @@ import {
     type IConfig,
     type IIdempotencyKey,
     type ITileRecord,
-    type ITileResolver,
     type ITileOperations
 } from "../index.js";
 
@@ -18,12 +17,6 @@ const config: IConfig = {
         ["shard-a", 1],
         ["shard-b", 1]
     ])
-};
-
-const resolver: ITileResolver = {
-    resolveTileName(prefix, coordinates, tileSizes) {
-        return `tenant-1:${prefix}:${coordinates.map((coordinate, index) => bucketFindBigInt(coordinate, tileSizes[index])).join(":")}`;
-    }
 };
 
 interface ExampleRecord extends ITileRecord {
@@ -62,7 +55,7 @@ class InMemoryUpsert implements Pick<ITileOperations<ExampleRecord>, "upsertTile
 async function main(): Promise<void> {
     const upsertTaskKey = "upsert";
     const upsert = new InMemoryUpsert();
-    const task = new UpsertTask<ExampleRecord>(config, resolver, upsert);
+    const task = new UpsertTask<ExampleRecord>(config, upsert);
     const engine = new TaskFlowExecutionEngine<{ upsert: UpsertTask<ExampleRecord> }>();
     engine.register(upsertTaskKey, task);
     const records: ExampleRecord[] = [

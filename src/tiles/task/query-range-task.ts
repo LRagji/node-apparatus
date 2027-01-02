@@ -6,6 +6,7 @@ import { IIdempotencyKey } from "../common/i-idempotency-key";
 import { ITileRecord } from "../common/i-tile-record";
 import { ITileOperations, TTileRange } from "../common/i-tile-operation";
 import { ITileResolver } from "../common/i-tile-resolver";
+import { BucketTileResolver } from "../defaults/bucket-tile-resolver";
 
 type TShardQuery = [string, Array<[string, TTileRange[]]>];
 
@@ -80,9 +81,9 @@ export class QueryRangeTask<TRecord extends ITileRecord = ITileRecord>
 
     constructor(
         config: IConfig,
-        private readonly tileResolver: ITileResolver,
         private readonly tileOperations: Pick<ITileOperations<TRecord>, "queryRangeTileData">,
-        private readonly HRWCache = new BoundedMap<string, number>(1000_000, EBoundedMapPolicy.LRU)
+        private readonly HRWCache = new BoundedMap<string, number>(1000_000, EBoundedMapPolicy.LRU),
+        private readonly tileResolver: ITileResolver = new BucketTileResolver()
     ) {
         this.config = deriveConfig(config);
     }

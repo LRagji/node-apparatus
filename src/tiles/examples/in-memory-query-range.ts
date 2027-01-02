@@ -1,4 +1,4 @@
-import { bucketFindBigInt, HRW } from "../../index.js";
+import { HRW } from "../../index.js";
 import {
     TaskFlowExecutionEngine,
     type TCheckpointExecutionRequest,
@@ -8,14 +8,14 @@ import {
 } from "../../task-flow/index.js";
 import {
     QueryRangeTask,
+    BucketTileResolver,
     deriveConfig,
     type IConfig,
     type IQueryRangeInput,
     type IQueryRangeOutput,
     type IQueryRangeSerializedState,
     type ITileRecord,
-    type ITileOperations,
-    type ITileResolver
+    type ITileOperations
 } from "../index.js";
 
 const config: IConfig = {
@@ -23,11 +23,7 @@ const config: IConfig = {
     shardNameWeightMap: new Map([["shard-a", 1], ["shard-b", 1]])
 };
 
-const resolver: ITileResolver = {
-    resolveTileName(prefix, coordinates, tileSizes) {
-        return `tenant-1:${prefix}:${coordinates.map((coordinate, index) => bucketFindBigInt(coordinate, tileSizes[index])).join(":")}`;
-    }
-};
+const resolver = new BucketTileResolver();
 
 interface ExampleRecord extends ITileRecord {
     label: string;
@@ -71,7 +67,7 @@ const operations: Pick<ITileOperations<ExampleRecord>, "queryRangeTileData"> = {
 
 async function main(): Promise<void> {
     const queryTaskKey = "queryRange";
-    const task = new QueryRangeTask<ExampleRecord>(config, resolver, operations);
+    const task = new QueryRangeTask<ExampleRecord>(config, operations);
     const engine = new TaskFlowExecutionEngine<{ queryRange: QueryRangeTask<ExampleRecord> }>();
     engine.register(queryTaskKey, task);
 

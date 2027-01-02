@@ -57,12 +57,12 @@ describe("UpsertTask", () => {
     });
 
     it("rejects invalid configurations when constructing either task", () => {
-        assert.throws(() => new UpsertTask({ ...config, tileSizes: [0n] }, resolver, {
+        assert.throws(() => new UpsertTask({ ...config, tileSizes: [0n] }, {
             upsertTileData: async () => []
-        }), RangeError);
-        assert.throws(() => new QueryRangeTask({ ...config, shardNameWeightMap: new Map([["bad", 0]]) }, resolver, {
+        }, undefined, resolver), RangeError);
+        assert.throws(() => new QueryRangeTask({ ...config, shardNameWeightMap: new Map([["bad", 0]]) }, {
             queryRangeTileData: async () => []
-        }), RangeError);
+        }, undefined, resolver), RangeError);
     });
 
     it("retains configuration fields in the derived config and snapshots tile sizes", () => {
@@ -91,9 +91,9 @@ describe("UpsertTask", () => {
 
     it("keeps its namespace and routing stable if the caller mutates tile sizes", async () => {
         const tileSizes = [10n, 100n];
-        const task = new UpsertTask<TestRecord>({ ...config, tileSizes }, resolver, {
+        const task = new UpsertTask<TestRecord>({ ...config, tileSizes }, {
             upsertTileData: async () => []
-        });
+        }, undefined, resolver);
         tileSizes[0] = 20n;
         const state = await task.initialize({ records: [record(15n, 0n, 1)], idempotencyKey });
         const mapped = await task.step(state, { signal: new AbortController().signal });
@@ -102,9 +102,9 @@ describe("UpsertTask", () => {
 
     it("completes empty input without calling the resolver or upsert", async () => {
         const task = new UpsertTask<TestRecord>(config, {
-            resolveTileName: () => { throw new Error("unexpected resolver call"); }
-        }, {
             upsertTileData: async () => { throw new Error("unexpected upsert"); }
+        }, undefined, {
+            resolveTileName: () => { throw new Error("unexpected resolver call"); }
         });
         const outcome = await new TaskFlowExecutionEngine().execute(
             task, { type: "input", input: { records: [], idempotencyKey } },
@@ -127,7 +127,7 @@ describe("UpsertTask", () => {
                 return tiles.get(`${prefix}-1-1`) ?? [];
             }
         };
-        const task = new UpsertTask<TestRecord>(config, resolver, upsert);
+        const task = new UpsertTask<TestRecord>(config, upsert, undefined, resolver);
         const state = await task.initialize({ records, idempotencyKey });
         assert.deepStrictEqual(state.idempotencyKey, idempotencyKey);
         const context = { signal: new AbortController().signal };
@@ -170,7 +170,7 @@ describe("UpsertTask", () => {
             { ...record(1n, 10n, 2), coordinates: [1n, 10n, 5n] }
         ];
         const received = new Map<string, TestRecord[]>();
-        const task = new UpsertTask<TestRecord>(threeDimensionalConfig, resolver, {
+        const task = new UpsertTask<TestRecord>(threeDimensionalConfig, {
             async upsertTileData(shard, tiles) {
                 for (const [tile, tileRecords] of tiles) {
                     assert.strictEqual(shard, HRW(tile, threeDimensionalConfig.shardNameWeightMap));
@@ -178,7 +178,7 @@ describe("UpsertTask", () => {
                 }
                 return [];
             }
-        });
+        }, undefined, resolver);
         const outcome = await new TaskFlowExecutionEngine().execute(task, {
             type: "input", input: { records, idempotencyKey }
         }, new AbortController().signal);
@@ -189,7 +189,7 @@ describe("UpsertTask", () => {
     });
 
     it("rejects records with invalid coordinates or dimension counts", async () => {
-        const task = new UpsertTask<TestRecord>(config, resolver, { upsertTileData: async () => [] });
+        const task = new UpsertTask<TestRecord>(config, { upsertTileData: async () => [] }, undefined, resolver);
         for (const coordinates of [[], [1n], [1n, 2n, 3n], [1n, -1n]]) {
             await assert.rejects(task.initialize({
                 records: [{ ...record(1n, 2n, 1), coordinates }], idempotencyKey
@@ -222,7 +222,7 @@ describe("UpsertTask", () => {
                 });
             }
         };
-        const task = new UpsertTask<TestRecord>({ ...config, tileSizes: [10n, 100n, 5n] }, resolver, upsert);
+        const task = new UpsertTask<TestRecord>({ ...config, tileSizes: [10n, 100n, 5n] }, upsert, undefined, resolver);
         const state: IUpsertSerializedState<TestRecord> = {
             mvccVersion: 123n,
             records,
@@ -255,7 +255,7 @@ describe("UpsertTask", () => {
         finishB([]);
         retry = true;
         const restoredCheckpoint = deserializeBigInt<typeof suspended.checkpoint>(serializeBigInt(suspended.checkpoint));
-        const resumeTask = new UpsertTask<TestRecord>({ ...config, tileSizes: [20n, 100n, 5n] }, resolver, upsert);
+        const resumeTask = new UpsertTask<TestRecord>({ ...config, tileSizes: [20n, 100n, 5n] }, upsert, undefined, resolver);
         const completed = await engine.execute(resumeTask, {
             type: "checkpoint", checkpoint: restoredCheckpoint
         }, new AbortController().signal);
@@ -269,13 +269,13 @@ describe("UpsertTask", () => {
     it("collects out-of-order shard results without losing failures", async () => {
         const records = [record(1n, 10n, 1), record(11n, 120n, 2)];
         const pending = new Map<string, () => void>();
-        const task = new UpsertTask<TestRecord>(config, resolver, {
+        const task = new UpsertTask<TestRecord>(config, {
             upsertTileData(shard, tiles) {
                 return new Promise(resolve => {
                     pending.set(shard, () => resolve([...tiles.values()].flat()));
                 });
             }
-        });
+        }, undefined, resolver);
         const state: IUpsertSerializedState<TestRecord> = {
             mvccVersion: 123n,
             records,
@@ -299,9 +299,9 @@ describe("UpsertTask", () => {
 
     it("propagates upsert failures", async () => {
         const error = new Error("upsert failed");
-        const task = new UpsertTask<TestRecord>(config, resolver, {
+        const task = new UpsertTask<TestRecord>(config, {
             upsertTileData: async () => { throw error; }
-        });
+        }, undefined, resolver);
         await assert.rejects(new TaskFlowExecutionEngine().execute(task, {
             type: "input",
             input: { records: [record(1n, 10n, 1)], idempotencyKey }
@@ -311,13 +311,13 @@ describe("UpsertTask", () => {
     it("propagates synchronous upsert errors while observing other shard rejections", async () => {
         const error = new Error("synchronous upsert failure");
         const calls: string[] = [];
-        const task = new UpsertTask<TestRecord>(config, resolver, {
+        const task = new UpsertTask<TestRecord>(config, {
             upsertTileData(shard) {
                 calls.push(shard);
                 if (shard === "shard-a") throw error;
                 return Promise.reject(new Error("other shard failed"));
             }
-        });
+        }, undefined, resolver);
         const state: IUpsertSerializedState<TestRecord> = {
             mvccVersion: 123n,
             records: [record(1n, 10n, 1), record(11n, 120n, 2)],
@@ -333,9 +333,9 @@ describe("UpsertTask", () => {
     });
 
     it("completes a checkpoint with no pending shards", async () => {
-        const task = new UpsertTask<TestRecord>(config, resolver, {
+        const task = new UpsertTask<TestRecord>(config, {
             upsertTileData: async () => { throw new Error("unexpected upsert"); }
-        });
+        }, undefined, resolver);
         const state = { ...await task.initialize({ records: [], idempotencyKey }), currentStep: 1 };
         const result = await task.step(state, { signal: new AbortController().signal });
         assert.strictEqual(result.done, true);
@@ -343,9 +343,9 @@ describe("UpsertTask", () => {
     });
 
     it("snapshots the input key and rejects checkpoints with a different version", async () => {
-        const task = new UpsertTask<TestRecord>(config, resolver, {
+        const task = new UpsertTask<TestRecord>(config, {
             upsertTileData: async () => []
-        });
+        }, undefined, resolver);
         const key = { producer: "producer", counter: 1 };
         const state = await task.initialize({ records: [], idempotencyKey: key });
         key.counter = 2;
