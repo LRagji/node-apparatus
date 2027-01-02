@@ -10,50 +10,6 @@ import { BucketTileResolver } from "../defaults/bucket-tile-resolver";
 
 type TShardQuery = [string, Array<[string, TTileRange[]]>];
 
-function mergeRanges(left: TTileRange, right: TTileRange): TTileRange | undefined {
-    const contains = (outer: TTileRange, inner: TTileRange) =>
-        outer.start.every((start, index) => start <= inner.start[index] && outer.end[index] >= inner.end[index]);
-    if (contains(left, right)) return left;
-    if (contains(right, left)) return right;
-
-    let differingDimension = -1;
-    for (let index = 0; index < left.start.length; index++) {
-        if (left.start[index] === right.start[index] && left.end[index] === right.end[index]) continue;
-        if (differingDimension !== -1 ||
-            left.start[index] > right.end[index] + 1n ||
-            right.start[index] > left.end[index] + 1n) return undefined;
-        differingDimension = index;
-    }
-    if (differingDimension === -1) return left;
-    const start = [...left.start];
-    const end = [...left.end];
-    const index = differingDimension;
-    if (right.start[index] < start[index]) start[index] = right.start[index];
-    if (right.end[index] > end[index]) end[index] = right.end[index];
-    return { start, end };
-}
-
-function addRange(ranges: TTileRange[], range: TTileRange): void {
-    for (let index = 0; index < ranges.length;) {
-        const merged = mergeRanges(ranges[index], range);
-        if (merged) {
-            range = merged;
-            ranges.splice(index, 1);
-            index = 0;
-        } else {
-            index++;
-        }
-    }
-    ranges.push(range);
-    ranges.sort((left, right) => {
-        for (let index = 0; index < left.start.length; index++) {
-            if (left.start[index] !== right.start[index]) return left.start[index] < right.start[index] ? -1 : 1;
-            if (left.end[index] !== right.end[index]) return left.end[index] < right.end[index] ? -1 : 1;
-        }
-        return 0;
-    });
-}
-
 export interface IQueryRangeInput {
     ranges: TTileRange[];
     maxMvccVersion: bigint;
@@ -123,7 +79,7 @@ export class QueryRangeTask<TRecord extends ITileRecord = ITileRecord>
                     const shard = HRW(tile, this.config.shardNameWeightMap, this.HRWCache);
                     const tiles = queries.get(shard) ?? new Map<string, TTileRange[]>();
                     const tileRanges = tiles.get(tile) ?? [];
-                    addRange(tileRanges, { start: [...start], end });
+                    QueryRangeTask.addRange(tileRanges, { start: [...start], end });
                     tiles.set(tile, tileRanges);
                     queries.set(shard, tiles);
 
@@ -171,5 +127,49 @@ export class QueryRangeTask<TRecord extends ITileRecord = ITileRecord>
             };
         }
         throw new Error(`Unknown query range step: ${state.currentStep}`);
+    }
+
+    private static mergeRanges(left: TTileRange, right: TTileRange): TTileRange | undefined {
+        const contains = (outer: TTileRange, inner: TTileRange) =>
+            outer.start.every((start, index) => start <= inner.start[index] && outer.end[index] >= inner.end[index]);
+        if (contains(left, right)) return left;
+        if (contains(right, left)) return right;
+
+        let differingDimension = -1;
+        for (let index = 0; index < left.start.length; index++) {
+            if (left.start[index] === right.start[index] && left.end[index] === right.end[index]) continue;
+            if (differingDimension !== -1 ||
+                left.start[index] > right.end[index] + 1n ||
+                right.start[index] > left.end[index] + 1n) return undefined;
+            differingDimension = index;
+        }
+        if (differingDimension === -1) return left;
+        const start = [...left.start];
+        const end = [...left.end];
+        const index = differingDimension;
+        if (right.start[index] < start[index]) start[index] = right.start[index];
+        if (right.end[index] > end[index]) end[index] = right.end[index];
+        return { start, end };
+    }
+
+    private static addRange(ranges: TTileRange[], range: TTileRange): void {
+        for (let index = 0; index < ranges.length;) {
+            const merged = QueryRangeTask.mergeRanges(ranges[index], range);
+            if (merged) {
+                range = merged;
+                ranges.splice(index, 1);
+                index = 0;
+            } else {
+                index++;
+            }
+        }
+        ranges.push(range);
+        ranges.sort((left, right) => {
+            for (let index = 0; index < left.start.length; index++) {
+                if (left.start[index] !== right.start[index]) return left.start[index] < right.start[index] ? -1 : 1;
+                if (left.end[index] !== right.end[index]) return left.end[index] < right.end[index] ? -1 : 1;
+            }
+            return 0;
+        });
     }
 }
