@@ -6,7 +6,7 @@ export interface IUpsertTileDataResult {
     failedSamples: ISample[]
 }
 
-export interface IUpsertTileOperation {
+export interface ITileOperations {
     upsertTileData(
         shardName: string,
         tileNameToSamplesMap: Readonly<Map<string, ISample[]>>,

@@ -9,7 +9,7 @@ import {
     type IIdempotencyKey,
     type ISample,
     type ITileResolver,
-    type IUpsertTileOperation
+    type ITileOperations
 } from "../index.js";
 
 const config: IConfig = {
@@ -28,7 +28,7 @@ const resolver: ITileResolver = {
     }
 };
 
-class InMemoryUpsert implements IUpsertTileOperation {
+class InMemoryUpsert implements ITileOperations {
     readonly stored = new Map<string, Map<string, ISample[]>>();
     private readonly completed = new Set<string>();
 

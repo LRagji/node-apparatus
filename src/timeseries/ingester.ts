@@ -5,7 +5,7 @@ import { IConfig } from "./common/i-config";
 import { IIdempotencyKey } from "./common/i-idempotency-key";
 import { ISample } from "./common/i-sample";
 import { ITileResolver } from "./common/i-tile-resolver";
-import { IUpsertTileOperation } from "./i-upsert-tile-operation";
+import { ITileOperations } from "./i-tile-operation";
 
 
 export interface IIngesterSerializedState {
@@ -35,7 +35,7 @@ export class IngesterTask implements ITaskWithCheckpoints<IIngesterInput, IInges
     constructor(
         private readonly config: IConfig,
         private readonly tileResolver: ITileResolver,
-        private readonly upsertTileOperation: IUpsertTileOperation,
+        private readonly upsertTileOperation: ITileOperations,
         private readonly HRWCache = new BoundedMap<string, number>(1000_000, EBoundedMapPolicy.LRU)
     ) { }
 

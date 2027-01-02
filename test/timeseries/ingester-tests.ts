@@ -12,7 +12,7 @@ import {
     type IIngesterSerializedState,
     type ITileResolver,
     type IUpsertTileDataResult,
-    type IUpsertTileOperation
+    type ITileOperations
 } from "../../src/index.js";
 
 const config: IConfig = {
@@ -55,7 +55,7 @@ describe("IngesterTask", () => {
             token: string;
             key: IIdempotencyKey;
         }> = [];
-        const upsert: IUpsertTileOperation = {
+        const upsert: ITileOperations = {
             async upsertTileData(shard, tiles, version, token, key) {
                 calls.push({ shard, tiles, version, token, key });
                 return { invocationToken: token, failedSamples: tiles.get("tile-1-1") ?? [] };
@@ -102,7 +102,7 @@ describe("IngesterTask", () => {
         let finishA: (result: IUpsertTileDataResult) => void;
         let finishB: (result: IUpsertTileDataResult) => void;
         let retry = false;
-        const upsert: IUpsertTileOperation = {
+        const upsert: ITileOperations = {
             upsertTileData(shard, _tiles, _version, token, key) {
                 calls.push([shard, token]);
                 keys.push(key);
