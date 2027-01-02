@@ -41,6 +41,12 @@ export class UpsertTask<TRecord extends ITileRecord = ITileRecord>
     ) { }
 
     public async initialize(input: IUpsertInput<TRecord>): Promise<IUpsertSerializedState<TRecord>> {
+        for (const record of input.records) {
+            if (record.coordinates.length !== this.config.tileSizes.length ||
+                record.coordinates.some(coordinate => coordinate < 0n)) {
+                throw new RangeError("Record coordinates must be non-negative and match the configured dimension count");
+            }
+        }
         return {
             mvccVersion: BigInt(Date.now()),
             records: input.records,
@@ -63,7 +69,7 @@ export class UpsertTask<TRecord extends ITileRecord = ITileRecord>
             const tileMap = new Map<string, number[]>();
             const shardToTileMap = new Map<string, string[]>();
             for (const [index, record] of state.records.entries()) {
-                const tileName = this.tileResolver.resolveTileName(this.config.logicalTilePrefix, record.dimensionX, record.dimensionY, this.config.tileSizeX, this.config.tileSizeY);
+                const tileName = this.tileResolver.resolveTileName(this.config.logicalTilePrefix, record.coordinates, this.config.tileSizes);
                 if (!tileMap.has(tileName)) {
                     tileMap.set(tileName, []);
                     //Map tile to correct shards.

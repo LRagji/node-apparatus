@@ -14,8 +14,7 @@ import {
 
 const config: IConfig = {
     logicalTilePrefix: "tenant-1",
-    tileSizeX: 10n,
-    tileSizeY: 60_000n,
+    tileSizes: [10n, 60_000n, 5n],
     shardNameWeightMap: new Map([
         ["shard-a", 1],
         ["shard-b", 1]
@@ -23,8 +22,8 @@ const config: IConfig = {
 };
 
 const resolver: ITileResolver = {
-    resolveTileName(prefix, dimensionX, dimensionY, xBucketSize, yBucketSize) {
-        return `${prefix}:${bucketFindBigInt(dimensionX, xBucketSize)}:${bucketFindBigInt(dimensionY, yBucketSize)}`;
+    resolveTileName(prefix, coordinates, tileSizes) {
+        return `${prefix}:${coordinates.map((coordinate, index) => bucketFindBigInt(coordinate, tileSizes[index])).join(":")}`;
     }
 };
 
@@ -68,9 +67,9 @@ async function main(): Promise<void> {
     const engine = new TaskFlowExecutionEngine<{ upsert: UpsertTask<ExampleRecord> }>();
     engine.register(upsertTaskKey, task);
     const records: ExampleRecord[] = [
-        { dimensionX: 1n, dimensionY: 60_000n, label: "first" },
-        { dimensionX: 2n, dimensionY: 61_000n, label: "second" },
-        { dimensionX: 12n, dimensionY: 120_000n, label: "third" }
+        { coordinates: [1n, 60_000n, 1n], label: "first" },
+        { coordinates: [2n, 61_000n, 2n], label: "second" },
+        { coordinates: [12n, 120_000n, 6n], label: "third" }
     ];
 
     let outcome: TSuspendedExecutionOutcome<IUpsertSerializedState<ExampleRecord>> | TCompletedExecutionOutcome<IUpsertOutput<ExampleRecord>>;

@@ -16,13 +16,12 @@ import {
 
 const config: IConfig = {
     logicalTilePrefix: "tile",
-    tileSizeX: 10n,
-    tileSizeY: 100n,
+    tileSizes: [10n, 100n],
     shardNameWeightMap: new Map([["shard-a", 1], ["shard-b", 1]])
 };
 
 const resolver: ITileResolver = {
-    resolveTileName: (prefix, dimensionX, dimensionY) => `${prefix}-${dimensionX / 10n}-${dimensionY / 100n}`
+    resolveTileName: (prefix, coordinates, sizes) => `${prefix}-${coordinates.map((value, index) => value / sizes[index]).join("-")}`
 };
 
 const idempotencyKey: IIdempotencyKey = { producer: "test-producer", counter: 1 };
@@ -33,7 +32,7 @@ interface TestRecord extends ITileRecord {
 }
 
 function record(dimensionX: bigint, dimensionY: bigint, value: number): TestRecord {
-    return { dimensionX, dimensionY, value, details: { label: `record-${value}`, readings: [value] } };
+    return { coordinates: [dimensionX, dimensionY], value, details: { label: `record-${value}`, readings: [value] } };
 }
 
 describe("UpsertTask", () => {
@@ -99,8 +98,45 @@ describe("UpsertTask", () => {
         assert.strictEqual(received.size, 2);
     });
 
+    it("routes records using all configured dimensions", async () => {
+        const threeDimensionalConfig: IConfig = { ...config, tileSizes: [10n, 100n, 5n] };
+        const records: TestRecord[] = [
+            { ...record(1n, 10n, 1), coordinates: [1n, 10n, 4n] },
+            { ...record(1n, 10n, 2), coordinates: [1n, 10n, 5n] }
+        ];
+        const received = new Map<string, TestRecord[]>();
+        const task = new UpsertTask<TestRecord>(threeDimensionalConfig, resolver, {
+            async upsertTileData(shard, tiles) {
+                for (const [tile, tileRecords] of tiles) {
+                    assert.strictEqual(shard, HRW(tile, threeDimensionalConfig.shardNameWeightMap));
+                    received.set(tile, tileRecords);
+                }
+                return [];
+            }
+        });
+        const outcome = await new TaskFlowExecutionEngine().execute(task, {
+            type: "input", input: { records, idempotencyKey }
+        }, new AbortController().signal);
+        assert.deepStrictEqual(outcome, { status: "completed", result: { failedRecords: [] } });
+        assert.deepStrictEqual(received.get("tile-0-0-0"), [records[0]]);
+        assert.deepStrictEqual(received.get("tile-0-0-1"), [records[1]]);
+        assert.strictEqual(received.size, 2);
+    });
+
+    it("rejects records with invalid coordinates or dimension counts", async () => {
+        const task = new UpsertTask<TestRecord>(config, resolver, { upsertTileData: async () => [] });
+        for (const coordinates of [[], [1n], [1n, 2n, 3n], [1n, -1n]]) {
+            await assert.rejects(task.initialize({
+                records: [{ ...record(1n, 2n, 1), coordinates }], idempotencyKey
+            }), RangeError);
+        }
+    });
+
     it("checkpoints completed shards on abort and retries only pending shards", async () => {
-        const records = [record(1n, 10n, 1), record(11n, 120n, 2)];
+        const records: TestRecord[] = [
+            { ...record(1n, 10n, 1), coordinates: [1n, 10n, 2n] },
+            { ...record(11n, 120n, 2), coordinates: [11n, 120n, 3n] }
+        ];
         const calls: string[] = [];
         const keys: IIdempotencyKey[] = [];
         let finishA: (result: TestRecord[]) => void;
@@ -121,7 +157,7 @@ describe("UpsertTask", () => {
                 });
             }
         };
-        const task = new UpsertTask<TestRecord>(config, resolver, upsert);
+        const task = new UpsertTask<TestRecord>({ ...config, tileSizes: [10n, 100n, 5n] }, resolver, upsert);
         const state: IUpsertSerializedState<TestRecord> = {
             mvccVersion: 123n,
             records,

@@ -16,12 +16,11 @@ import {
 
 const config: IConfig = {
     logicalTilePrefix: "tile",
-    tileSizeX: 10n,
-    tileSizeY: 100n,
+    tileSizes: [10n, 100n],
     shardNameWeightMap: new Map([["shard-a", 1], ["shard-b", 1]])
 };
 const resolver: ITileResolver = {
-    resolveTileName: (prefix, dimensionX, dimensionY) => `${prefix}-${dimensionX / 10n}-${dimensionY / 100n}`
+    resolveTileName: (prefix, coordinates, sizes) => `${prefix}-${coordinates.map((value, index) => value / sizes[index]).join("-")}`
 };
 const key = { producer: "producer", counter: 1 };
 const signal = () => new AbortController().signal;
@@ -30,7 +29,7 @@ interface TestRecord extends ITileRecord {
     details: { readings: number[]; sequence: bigint };
 }
 const record = (dimensionX: bigint, dimensionY: bigint): TestRecord => ({
-    dimensionX, dimensionY, label: `record-${dimensionX}-${dimensionY}`,
+    coordinates: [dimensionX, dimensionY], label: `record-${dimensionX}-${dimensionY}`,
     details: { readings: [1, 2, 255, 256, -7, 1.5], sequence: dimensionY }
 });
 
@@ -50,13 +49,13 @@ describe("QueryRangeTask", () => {
         };
         const task = new QueryRangeTask<TestRecord>(config, resolver, operation);
         const ranges = [
-            { dimensionX: 1n, startY: 50n, endY: 100n },
-            { dimensionX: 1n, startY: 90n, endY: 200n },
-            { dimensionX: 2n, startY: 99n, endY: 99n },
-            { dimensionX: 12n, startY: 100n, endY: 100n }
+            { start: [1n, 50n], end: [1n, 100n] },
+            { start: [1n, 90n], end: [1n, 200n] },
+            { start: [2n, 99n], end: [2n, 99n] },
+            { start: [12n, 100n], end: [12n, 100n] }
         ];
         const state = await task.initialize({ ranges, maxMvccVersion: 123n, idempotencyKey: key });
-        ranges[0].startY = 0n;
+        ranges[0].start[1] = 0n;
         const mapped = await task.step(state, { signal: signal() });
         assert.strictEqual(mapped.done, false);
         const result = await task.step(mapped.state, { signal: signal() });
@@ -73,12 +72,12 @@ describe("QueryRangeTask", () => {
             }
         }
         assert.deepStrictEqual(actual.get("tile-0-0"), [
-            { dimensionX: 1n, startY: 50n, endY: 99n },
-            { dimensionX: 2n, startY: 99n, endY: 99n }
+            { start: [1n, 50n], end: [1n, 99n] },
+            { start: [2n, 99n], end: [2n, 99n] }
         ]);
-        assert.deepStrictEqual(actual.get("tile-0-1"), [{ dimensionX: 1n, startY: 100n, endY: 199n }]);
-        assert.deepStrictEqual(actual.get("tile-0-2"), [{ dimensionX: 1n, startY: 200n, endY: 200n }]);
-        assert.deepStrictEqual(actual.get("tile-1-1"), [{ dimensionX: 12n, startY: 100n, endY: 100n }]);
+        assert.deepStrictEqual(actual.get("tile-0-1"), [{ start: [1n, 100n], end: [1n, 199n] }]);
+        assert.deepStrictEqual(actual.get("tile-0-2"), [{ start: [1n, 200n], end: [1n, 200n] }]);
+        assert.deepStrictEqual(actual.get("tile-1-1"), [{ start: [12n, 100n], end: [12n, 100n] }]);
         assert.strictEqual(actual.size, 4);
     });
 
@@ -120,7 +119,7 @@ describe("QueryRangeTask", () => {
                 queryRangeTileData: async () => { throw new Error("unexpected query"); }
             });
             const state = await task.initialize({
-                ranges: ranges.map(([startY, endY]) => ({ dimensionX: 1n, startY, endY })),
+                ranges: ranges.map(([startY, endY]) => ({ start: [1n, startY], end: [1n, endY] })),
                 maxMvccVersion: 1n,
                 idempotencyKey: key
             });
@@ -134,7 +133,7 @@ describe("QueryRangeTask", () => {
                 }
             }
             assert.deepStrictEqual(planned, new Map(expected.map(([tile, intervals]) => [
-                tile, intervals.map(([startY, endY]) => ({ dimensionX: 1n, startY, endY }))
+                tile, intervals.map(([startY, endY]) => ({ start: [1n, startY], end: [1n, endY] }))
             ])));
         });
     }
@@ -150,11 +149,10 @@ describe("QueryRangeTask", () => {
                 calls.push(tiles);
                 return stored.filter(item => {
                     const tile = resolver.resolveTileName(
-                        config.logicalTilePrefix, item.dimensionX, item.dimensionY,
-                        config.tileSizeX, config.tileSizeY
+                        config.logicalTilePrefix, item.coordinates, config.tileSizes
                     );
                     return tiles.get(tile)?.some(range =>
-                        range.dimensionX === item.dimensionX && range.startY <= item.dimensionY && item.dimensionY <= range.endY
+                        item.coordinates.every((coordinate, index) => range.start[index] <= coordinate && coordinate <= range.end[index])
                     ) ?? false;
                 });
             }
@@ -163,9 +161,9 @@ describe("QueryRangeTask", () => {
             type: "input",
             input: {
                 ranges: [
-                    { dimensionX: 1n, startY: 10n, endY: 20n },
-                    { dimensionX: 1n, startY: 15n, endY: 20n },
-                    { dimensionX: 2n, startY: 20n, endY: 30n }
+                    { start: [1n, 10n], end: [1n, 20n] },
+                    { start: [1n, 15n], end: [1n, 20n] },
+                    { start: [2n, 20n], end: [2n, 30n] }
                 ],
                 maxMvccVersion: 1n,
                 idempotencyKey: key
@@ -174,8 +172,8 @@ describe("QueryRangeTask", () => {
         assert.strictEqual(calls.length, 1);
         assert.strictEqual(calls[0].size, 1);
         assert.deepStrictEqual(calls[0].get("tile-0-0"), [
-            { dimensionX: 1n, startY: 10n, endY: 20n },
-            { dimensionX: 2n, startY: 20n, endY: 30n }
+            { start: [1n, 10n], end: [1n, 20n] },
+            { start: [2n, 20n], end: [2n, 30n] }
         ]);
         assert.deepStrictEqual(outcome, {
             status: "completed", result: { records: [stored[0], stored[1], stored[4]] }
@@ -188,11 +186,10 @@ describe("QueryRangeTask", () => {
             async queryRangeTileData(_shard, tiles) {
                 return stored.filter(item => {
                     const tile = resolver.resolveTileName(
-                        config.logicalTilePrefix, item.dimensionX, item.dimensionY,
-                        config.tileSizeX, config.tileSizeY
+                        config.logicalTilePrefix, item.coordinates, config.tileSizes
                     );
                     return tiles.get(tile)?.some(range =>
-                        range.dimensionX === item.dimensionX && range.startY <= item.dimensionY && item.dimensionY <= range.endY
+                        item.coordinates.every((coordinate, index) => range.start[index] <= coordinate && coordinate <= range.end[index])
                     ) ?? false;
                 });
             }
@@ -203,8 +200,8 @@ describe("QueryRangeTask", () => {
             type: "input",
             input: {
                 ranges: [
-                    { dimensionX: 1n, startY: 99n, endY: 100n },
-                    { dimensionX: 1n, startY: 100n, endY: 100n }
+                    { start: [1n, 99n], end: [1n, 100n] },
+                    { start: [1n, 100n], end: [1n, 100n] }
                 ],
                 maxMvccVersion: 1n,
                 idempotencyKey: key
@@ -212,7 +209,94 @@ describe("QueryRangeTask", () => {
         }, signal());
         assert.strictEqual(outcome.status, "completed");
         if (outcome.status !== "completed") throw new Error("Expected completed outcome");
-        assert.deepStrictEqual(outcome.result.records.sort((a, b) => Number(a.dimensionY - b.dimensionY)), stored.slice(0, 3));
+        assert.deepStrictEqual(outcome.result.records.sort((a, b) => Number(a.coordinates[1] - b.coordinates[1])), stored.slice(0, 3));
+    });
+
+    it("splits a three-dimensional range across every intersecting tile", async () => {
+        const config3: IConfig = { ...config, tileSizes: [10n, 100n, 5n] };
+        const task = new QueryRangeTask<TestRecord>(config3, resolver, {
+            queryRangeTileData: async () => { throw new Error("unexpected query"); }
+        });
+        const state = await task.initialize({
+            ranges: [{ start: [8n, 98n, 3n], end: [11n, 101n, 6n] }],
+            maxMvccVersion: 1n, idempotencyKey: key
+        });
+        const mapped = await task.step(state, { signal: signal() });
+        const actual = new Map<string, TTileRange[]>();
+        for (const [shard, tiles] of mapped.state.pendingQueries) {
+            for (const [tile, ranges] of tiles) {
+                assert.strictEqual(shard, HRW(tile, config3.shardNameWeightMap));
+                assert.strictEqual(actual.has(tile), false);
+                actual.set(tile, ranges);
+            }
+        }
+        assert.strictEqual(actual.size, 8);
+        for (const x of [[8n, 9n], [10n, 11n]])
+            for (const y of [[98n, 99n], [100n, 101n]])
+                for (const z of [[3n, 4n], [5n, 6n]]) {
+                    const start = [x[0], y[0], z[0]];
+                    const end = [x[1], y[1], z[1]];
+                    const tile = resolver.resolveTileName(config3.logicalTilePrefix, start, config3.tileSizes);
+                    assert.deepStrictEqual(actual.get(tile), [{ start, end }]);
+                }
+    });
+
+    it("supports one-dimensional ranges", async () => {
+        const config1: IConfig = { ...config, tileSizes: [10n] };
+        const task = new QueryRangeTask<TestRecord>(config1, resolver, { queryRangeTileData: async () => [] });
+        const state = await task.initialize({
+            ranges: [{ start: [8n], end: [11n] }], maxMvccVersion: 1n, idempotencyKey: key
+        });
+        const planned = await task.step(state, { signal: signal() });
+        const tiles = new Map(planned.state.pendingQueries.flatMap(([, shardTiles]) => shardTiles));
+        assert.deepStrictEqual(tiles.get("tile-0"), [{ start: [8n], end: [9n] }]);
+        assert.deepStrictEqual(tiles.get("tile-1"), [{ start: [10n], end: [11n] }]);
+        assert.strictEqual(tiles.size, 2);
+    });
+
+    it("plans ranges with more than three dimensions", async () => {
+        const config4: IConfig = { ...config, tileSizes: [10n, 10n, 10n, 10n] };
+        const task = new QueryRangeTask<TestRecord>(config4, resolver, { queryRangeTileData: async () => [] });
+        const state = await task.initialize({
+            ranges: [{ start: [1n, 2n, 3n, 9n], end: [1n, 2n, 3n, 10n] }],
+            maxMvccVersion: 1n, idempotencyKey: key
+        });
+        const planned = await task.step(state, { signal: signal() });
+        const tiles = new Map(planned.state.pendingQueries.flatMap(([, shardTiles]) => shardTiles));
+        assert.deepStrictEqual(tiles.get("tile-0-0-0-0"), [{ start: [1n, 2n, 3n, 9n], end: [1n, 2n, 3n, 9n] }]);
+        assert.deepStrictEqual(tiles.get("tile-0-0-0-1"), [{ start: [1n, 2n, 3n, 10n], end: [1n, 2n, 3n, 10n] }]);
+        assert.strictEqual(tiles.size, 2);
+    });
+
+    it("preserves the union of overlapping non-rectangular regions", async () => {
+        const config3: IConfig = { ...config, tileSizes: [10n, 10n, 10n] };
+        const stored: TestRecord[] = [
+            { ...record(0n, 0n), coordinates: [0n, 0n, 0n] },
+            { ...record(1n, 1n), coordinates: [1n, 1n, 1n] },
+            { ...record(2n, 2n), coordinates: [2n, 2n, 1n] },
+            { ...record(2n, 0n), coordinates: [2n, 0n, 1n] }
+        ];
+        const task = new QueryRangeTask<TestRecord>(config3, resolver, {
+            async queryRangeTileData(_shard, tiles) {
+                return stored.filter(item => {
+                    const tile = resolver.resolveTileName(config3.logicalTilePrefix, item.coordinates, config3.tileSizes);
+                    return tiles.get(tile)?.some(range => item.coordinates.every(
+                        (coordinate, index) => range.start[index] <= coordinate && coordinate <= range.end[index]
+                    )) ?? false;
+                });
+            }
+        });
+        const outcome = await new TaskFlowExecutionEngine().execute(task, {
+            type: "input",
+            input: {
+                ranges: [
+                    { start: [0n, 0n, 0n], end: [1n, 1n, 1n] },
+                    { start: [1n, 1n, 0n], end: [2n, 2n, 1n] }
+                ],
+                maxMvccVersion: 1n, idempotencyKey: key
+            }
+        }, signal());
+        assert.deepStrictEqual(outcome, { status: "completed", result: { records: stored.slice(0, 3) } });
     });
 
     it("completes empty input and rejects invalid ranges", async () => {
@@ -222,9 +306,12 @@ describe("QueryRangeTask", () => {
         const outcome = await new TaskFlowExecutionEngine().execute(task, { type: "input", input }, signal());
         assert.deepStrictEqual(outcome, { status: "completed", result: { records: [] } });
         for (const range of [
-            { dimensionX: -1n, startY: 0n, endY: 1n },
-            { dimensionX: 1n, startY: -1n, endY: 1n },
-            { dimensionX: 1n, startY: 2n, endY: 1n }
+            { start: [-1n, 0n], end: [-1n, 1n] },
+            { start: [1n, -1n], end: [1n, 1n] },
+            { start: [1n, 2n], end: [1n, 1n] },
+            { start: [0n], end: [1n] },
+            { start: [0n, 0n], end: [1n] },
+            { start: [0n, 0n, 0n], end: [1n, 1n, 1n] }
         ]) {
             await assert.rejects(task.initialize({ ...input, ranges: [range] }), RangeError);
         }
@@ -233,13 +320,19 @@ describe("QueryRangeTask", () => {
     it("queries shards in parallel and resumes with serialized consumer-defined fields", async () => {
         const calls: string[] = [];
         const pending = new Map<string, (records: TestRecord[]) => void>();
+        const record3 = (x: bigint, y: bigint, z: bigint): TestRecord => ({
+            ...record(x, y), coordinates: [x, y, z]
+        });
         let retry = false;
-        const task = new QueryRangeTask<TestRecord>(config, resolver, {
-            queryRangeTileData(shard, _tiles, version, queryKey) {
+        const task = new QueryRangeTask<TestRecord>({ ...config, tileSizes: [10n, 100n, 5n] }, resolver, {
+            queryRangeTileData(shard, tiles, version, queryKey) {
                 calls.push(shard);
                 assert.strictEqual(version, 321n);
                 assert.deepStrictEqual(queryKey, key);
-                if (retry) return Promise.resolve([record(2n, 200n)]);
+                if (retry) {
+                    assert.deepStrictEqual(tiles.get("tile-b"), [{ start: [2n, 200n, 5n], end: [2n, 299n, 9n] }]);
+                    return Promise.resolve([record3(2n, 200n, 5n)]);
+                }
                 return new Promise<TestRecord[]>(resolve => pending.set(shard, resolve));
             }
         });
@@ -248,8 +341,8 @@ describe("QueryRangeTask", () => {
             ...initial,
             currentStep: 1,
             pendingQueries: [
-                ["shard-a", [["tile-a", [{ dimensionX: 1n, startY: 0n, endY: 99n }]]]],
-                ["shard-b", [["tile-b", [{ dimensionX: 2n, startY: 200n, endY: 299n }]]]]
+                ["shard-a", [["tile-a", [{ start: [1n, 0n, 0n], end: [1n, 99n, 4n] }]]]],
+                ["shard-b", [["tile-b", [{ start: [2n, 200n, 5n], end: [2n, 299n, 9n] }]]]]
             ] as typeof initial.pendingQueries
         };
         const engine = new TaskFlowExecutionEngine<{ queryRange: QueryRangeTask<TestRecord> }>();
@@ -261,19 +354,19 @@ describe("QueryRangeTask", () => {
         await Promise.resolve();
         assert.deepStrictEqual(calls, ["shard-a", "shard-b"]);
         controller.abort();
-        pending.get("shard-a")!([record(1n, 50n)]);
+        pending.get("shard-a")!([record3(1n, 50n, 0n)]);
         const suspended = await running;
         assert.strictEqual(suspended.status, "suspended");
         if (suspended.status !== "suspended") throw new Error("Expected suspended outcome");
         assert.deepStrictEqual(suspended.checkpoint.state.pendingQueries.map(([shard]) => shard), ["shard-b"]);
         assert.deepStrictEqual(state.records, []);
-        pending.get("shard-b")!([record(2n, 200n)]);
+        pending.get("shard-b")!([record3(2n, 200n, 5n)]);
         retry = true;
         const checkpoint = deserializeBigInt<typeof suspended.checkpoint>(serializeBigInt(suspended.checkpoint));
         const outcome = await engine.registeredExecute("queryRange", { type: "checkpoint", checkpoint }, signal());
         assert.deepStrictEqual(calls, ["shard-a", "shard-b", "shard-b"]);
         assert.deepStrictEqual(outcome, {
-            status: "completed", result: { records: [record(1n, 50n), record(2n, 200n)] }
+            status: "completed", result: { records: [record3(1n, 50n, 0n), record3(2n, 200n, 5n)] }
         });
         if (outcome.status !== "completed") throw new Error("Expected completed outcome");
         assert.strictEqual(outcome.result.records[0].details.sequence, 50n);
@@ -287,7 +380,7 @@ describe("QueryRangeTask", () => {
         await assert.rejects(new TaskFlowExecutionEngine().execute(task, {
             type: "input",
             input: {
-                ranges: [{ dimensionX: 1n, startY: 0n, endY: 1n }],
+                ranges: [{ start: [1n, 0n], end: [1n, 1n] }],
                 maxMvccVersion: 1n,
                 idempotencyKey: key
             }

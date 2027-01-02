@@ -2,9 +2,8 @@ import { IIdempotencyKey } from "./i-idempotency-key"
 import { ITileRecord } from "./i-tile-record"
 
 export type TTileRange = {
-    dimensionX: bigint,
-    startY: bigint,
-    endY: bigint
+    start: readonly bigint[],
+    end: readonly bigint[]
 }
 
 export interface ITileOperations<TRecord extends ITileRecord = ITileRecord> {

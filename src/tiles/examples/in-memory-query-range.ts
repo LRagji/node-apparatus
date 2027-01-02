@@ -19,14 +19,13 @@ import {
 
 const config: IConfig = {
     logicalTilePrefix: "tenant-1",
-    tileSizeX: 10n,
-    tileSizeY: 60_000n,
+    tileSizes: [10n, 60_000n, 5n],
     shardNameWeightMap: new Map([["shard-a", 1], ["shard-b", 1]])
 };
 
 const resolver: ITileResolver = {
-    resolveTileName(prefix, dimensionX, dimensionY, xBucketSize, yBucketSize) {
-        return `${prefix}:${bucketFindBigInt(dimensionX, xBucketSize)}:${bucketFindBigInt(dimensionY, yBucketSize)}`;
+    resolveTileName(prefix, coordinates, tileSizes) {
+        return `${prefix}:${coordinates.map((coordinate, index) => bucketFindBigInt(coordinate, tileSizes[index])).join(":")}`;
     }
 };
 
@@ -37,13 +36,12 @@ interface ExampleRecord extends ITileRecord {
 type VersionedRecord = { record: ExampleRecord; version: bigint };
 const stored = new Map<string, Map<string, VersionedRecord[]>>();
 for (const entry of [
-    { record: { dimensionX: 1n, dimensionY: 60_000n, label: "first" }, version: 1n },
-    { record: { dimensionX: 1n, dimensionY: 120_000n, label: "second" }, version: 2n },
-    { record: { dimensionX: 2n, dimensionY: 61_000n, label: "third" }, version: 3n }
+    { record: { coordinates: [1n, 60_000n, 1n], label: "first" }, version: 1n },
+    { record: { coordinates: [1n, 120_000n, 2n], label: "second" }, version: 2n },
+    { record: { coordinates: [2n, 61_000n, 3n], label: "third" }, version: 3n }
 ]) {
     const tile = resolver.resolveTileName(
-        config.logicalTilePrefix, entry.record.dimensionX, entry.record.dimensionY,
-        config.tileSizeX, config.tileSizeY
+        config.logicalTilePrefix, entry.record.coordinates, config.tileSizes
     );
     const shard = HRW(tile, config.shardNameWeightMap);
     const tiles = stored.get(shard) ?? new Map<string, VersionedRecord[]>();
@@ -59,8 +57,8 @@ const operations: Pick<ITileOperations<ExampleRecord>, "queryRangeTileData"> = {
         for (const [tile, ranges] of tiles) {
             for (const entry of stored.get(shard)?.get(tile) ?? []) {
                 if (entry.version <= maxMvccVersion && ranges.some(range =>
-                    entry.record.dimensionX === range.dimensionX &&
-                    entry.record.dimensionY >= range.startY && entry.record.dimensionY <= range.endY
+                    entry.record.coordinates.every((coordinate, index) =>
+                        range.start[index] <= coordinate && coordinate <= range.end[index])
                 )) {
                     results.push(entry.record);
                 }
@@ -85,7 +83,7 @@ async function main(): Promise<void> {
                 : {
                     type: "input",
                     input: {
-                        ranges: [{ dimensionX: 1n, startY: 60_000n, endY: 120_000n }],
+                        ranges: [{ start: [1n, 60_000n, 0n], end: [2n, 120_000n, 4n] }],
                         maxMvccVersion: 2n,
                         idempotencyKey: { producer: "example-reader", counter: 1 }
                     }

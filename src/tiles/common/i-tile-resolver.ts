@@ -1,4 +1,4 @@
 
 export interface ITileResolver {
-    resolveTileName(logicalTilePrefix: string, dimensionX: bigint, dimensionY: bigint, xBucketSize: bigint, yBucketSize: bigint): string;
+    resolveTileName(logicalTilePrefix: string, coordinates: readonly bigint[], tileSizes: readonly bigint[]): string;
 }

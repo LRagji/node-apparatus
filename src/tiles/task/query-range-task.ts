@@ -9,6 +9,50 @@ import { ITileResolver } from "../common/i-tile-resolver";
 
 type TShardQuery = [string, Array<[string, TTileRange[]]>];
 
+function mergeRanges(left: TTileRange, right: TTileRange): TTileRange | undefined {
+    const contains = (outer: TTileRange, inner: TTileRange) =>
+        outer.start.every((start, index) => start <= inner.start[index] && outer.end[index] >= inner.end[index]);
+    if (contains(left, right)) return left;
+    if (contains(right, left)) return right;
+
+    let differingDimension = -1;
+    for (let index = 0; index < left.start.length; index++) {
+        if (left.start[index] === right.start[index] && left.end[index] === right.end[index]) continue;
+        if (differingDimension !== -1 ||
+            left.start[index] > right.end[index] + 1n ||
+            right.start[index] > left.end[index] + 1n) return undefined;
+        differingDimension = index;
+    }
+    if (differingDimension === -1) return left;
+    const start = [...left.start];
+    const end = [...left.end];
+    const index = differingDimension;
+    if (right.start[index] < start[index]) start[index] = right.start[index];
+    if (right.end[index] > end[index]) end[index] = right.end[index];
+    return { start, end };
+}
+
+function addRange(ranges: TTileRange[], range: TTileRange): void {
+    for (let index = 0; index < ranges.length;) {
+        const merged = mergeRanges(ranges[index], range);
+        if (merged) {
+            range = merged;
+            ranges.splice(index, 1);
+            index = 0;
+        } else {
+            index++;
+        }
+    }
+    ranges.push(range);
+    ranges.sort((left, right) => {
+        for (let index = 0; index < left.start.length; index++) {
+            if (left.start[index] !== right.start[index]) return left.start[index] < right.start[index] ? -1 : 1;
+            if (left.end[index] !== right.end[index]) return left.end[index] < right.end[index] ? -1 : 1;
+        }
+        return 0;
+    });
+}
+
 export interface IQueryRangeInput {
     ranges: TTileRange[];
     maxMvccVersion: bigint;
@@ -42,12 +86,14 @@ export class QueryRangeTask<TRecord extends ITileRecord = ITileRecord>
 
     public async initialize(input: IQueryRangeInput): Promise<IQueryRangeSerializedState<TRecord>> {
         for (const range of input.ranges) {
-            if (range.dimensionX < 0n || range.startY < 0n || range.endY < range.startY) {
-                throw new RangeError("X and Y coordinates must be non-negative, and startY must not exceed endY");
+            if (range.start.length !== this.config.tileSizes.length ||
+                range.end.length !== this.config.tileSizes.length ||
+                range.start.some((start, index) => start < 0n || range.end[index] < start)) {
+                throw new RangeError("Range bounds must match the configured dimension count, be non-negative, and have start <= end");
             }
         }
         return {
-            ranges: input.ranges.map(range => ({ ...range })),
+            ranges: input.ranges.map(range => ({ start: [...range.start], end: [...range.end] })),
             maxMvccVersion: input.maxMvccVersion,
             idempotencyKey: { ...input.idempotencyKey },
             currentStep: 0,
@@ -59,44 +105,29 @@ export class QueryRangeTask<TRecord extends ITileRecord = ITileRecord>
     public async step(state: Readonly<IQueryRangeSerializedState<TRecord>>, context: IExecutionContext)
         : Promise<IStepResult<IQueryRangeSerializedState<TRecord>, IQueryRangeOutput<TRecord>>> {
         if (state.currentStep === 0) {
-            const rangesByX = new Map<bigint, TTileRange[]>();
-            for (const range of state.ranges) {
-                const ranges = rangesByX.get(range.dimensionX) ?? [];
-                ranges.push({ ...range });
-                rangesByX.set(range.dimensionX, ranges);
-            }
-
             const queries = new Map<string, Map<string, TTileRange[]>>();
-            for (const ranges of rangesByX.values()) {
-                ranges.sort((a, b) => a.startY < b.startY ? -1 : a.startY > b.startY ? 1 : 0);
-                const merged: TTileRange[] = [];
-                for (const range of ranges) {
-                    const previous = merged[merged.length - 1];
-                    if (previous && range.startY <= previous.endY + 1n) {
-                        if (range.endY > previous.endY) previous.endY = range.endY;
-                    } else {
-                        merged.push({ ...range });
-                    }
-                }
+            for (const range of state.ranges) {
+                const start = [...range.start];
+                while (start.length > 0) {
+                    const end = start.map((coordinate, index) => {
+                        const bucketEnd = bucketFindBigInt(coordinate, this.config.tileSizes[index]) + this.config.tileSizes[index] - 1n;
+                        return bucketEnd < range.end[index] ? bucketEnd : range.end[index];
+                    });
+                    const tile = this.tileResolver.resolveTileName(
+                        this.config.logicalTilePrefix, start, this.config.tileSizes
+                    );
+                    const shard = HRW(tile, this.config.shardNameWeightMap, this.HRWCache);
+                    const tiles = queries.get(shard) ?? new Map<string, TTileRange[]>();
+                    const tileRanges = tiles.get(tile) ?? [];
+                    addRange(tileRanges, { start: [...start], end });
+                    tiles.set(tile, tileRanges);
+                    queries.set(shard, tiles);
 
-                for (const range of merged) {
-                    let start = range.startY;
-                    while (start <= range.endY) {
-                        const bucketStart = bucketFindBigInt(start, this.config.tileSizeY);
-                        const bucketEnd = bucketStart + this.config.tileSizeY - 1n;
-                        const end = bucketEnd < range.endY ? bucketEnd : range.endY;
-                        const tile = this.tileResolver.resolveTileName(
-                            this.config.logicalTilePrefix, range.dimensionX, start,
-                            this.config.tileSizeX, this.config.tileSizeY
-                        );
-                        const shard = HRW(tile, this.config.shardNameWeightMap, this.HRWCache);
-                        const tiles = queries.get(shard) ?? new Map<string, TTileRange[]>();
-                        const tileRanges = tiles.get(tile) ?? [];
-                        tileRanges.push({ dimensionX: range.dimensionX, startY: start, endY: end });
-                        tiles.set(tile, tileRanges);
-                        queries.set(shard, tiles);
-                        start = end + 1n;
-                    }
+                    let dimension = start.length - 1;
+                    while (dimension >= 0 && end[dimension] === range.end[dimension]) dimension--;
+                    if (dimension < 0) break;
+                    start[dimension] = end[dimension] + 1n;
+                    for (let index = dimension + 1; index < start.length; index++) start[index] = range.start[index];
                 }
             }
             const pendingQueries: TShardQuery[] = Array.from(queries, ([shard, tiles]) => [shard, Array.from(tiles)]);
@@ -115,7 +146,7 @@ export class QueryRangeTask<TRecord extends ITileRecord = ITileRecord>
                 Promise.resolve()// This helps ensuring the query is executed asynchronously and we are safe from synchronous exceptions
                     .then(() => this.tileOperations.queryRangeTileData(
                         shard, new Map(tiles.map(([tile, ranges]) => [
-                            tile, ranges.map(range => ({ ...range }))
+                            tile, ranges.map(range => ({ start: [...range.start], end: [...range.end] }))
                         ])), state.maxMvccVersion, { ...state.idempotencyKey }
                     ))
                     .then(result => ({ shard, result }))
