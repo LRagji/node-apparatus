@@ -1,5 +1,4 @@
-import { setTimeout as delay } from 'node:timers/promises';
-import { bucketFindBigInt } from "../../index.js";
+import { boundedRandomDelay, bucketFindBigInt } from "../../index.js";
 import { TaskFlowExecutionEngine, TCheckpointExecutionRequest, TCompletedExecutionOutcome, TInputExecutionRequest, TSuspendedExecutionOutcome } from "../../task-flow/index.js";
 import {
     IIngesterInput,
@@ -41,7 +40,7 @@ class InMemoryUpsert implements IUpsertTileOperation {
     ) {
         const minLatency = 500;
         const maxLatency = 1500;
-        await delay(Math.floor(Math.random() * (maxLatency - minLatency + 1)) + minLatency); // Simulating random network or database latency
+        await boundedRandomDelay(minLatency, maxLatency); // Simulating random network or database latency
         const operationKey = JSON.stringify([idempotencyKey, shardName]);
         if (!this.completed.has(operationKey)) {
             let shard = this.stored.get(shardName);
