@@ -8,7 +8,7 @@ import { ITileResolver } from "./i-tile-resolver";
 import { IUpsertTileOperation } from "./i-upsert-tile-operation";
 
 
-export interface ISerializedState {
+export interface IIngesterSerializedState {
     mvccVersion: bigint;
     samples: ISample[];
     tileToSampleIndexMap: Array<[string, number[]]>;
@@ -27,7 +27,7 @@ export interface IIngesterOutput {
     failedSamples: ISample[];
 }
 
-export class IngesterTask implements ITaskWithCheckpoints<IIngesterInput, ISerializedState, IIngesterOutput> {
+export class IngesterTask implements ITaskWithCheckpoints<IIngesterInput, IIngesterSerializedState, IIngesterOutput> {
 
     public readonly type: string = "IngesterTask";
     public readonly version: number = 1;
@@ -39,7 +39,7 @@ export class IngesterTask implements ITaskWithCheckpoints<IIngesterInput, ISeria
         private readonly HRWCache = new BoundedMap<string, number>(1000_000, EBoundedMapPolicy.LRU)
     ) { }
 
-    public async initialize(input: IIngesterInput): Promise<ISerializedState> {
+    public async initialize(input: IIngesterInput): Promise<IIngesterSerializedState> {
         return {
             mvccVersion: BigInt(Date.now()),
             samples: input.samples,
@@ -48,10 +48,10 @@ export class IngesterTask implements ITaskWithCheckpoints<IIngesterInput, ISeria
             currentStep: 0,
             failedSamples: [],
             idempotencyKey: JSON.stringify(input.idempotencyKey)
-        } as ISerializedState;
+        } as IIngesterSerializedState;
     }
 
-    public async step(state: Readonly<ISerializedState>, context: IExecutionContext, diagnostic?: IDiagnostic): Promise<IStepResult<ISerializedState, IIngesterOutput>> {
+    public async step(state: Readonly<IIngesterSerializedState>, context: IExecutionContext, diagnostic?: IDiagnostic): Promise<IStepResult<IIngesterSerializedState, IIngesterOutput>> {
         //STEPS
         //1. Iterate over the samples and populate the tileMap accordingly.
         //1.5. Process tileMap and determine which tiles belong to this shard using HRW

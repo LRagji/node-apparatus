@@ -7,7 +7,7 @@ import {
     type IConfig,
     type IIdempotencyKey,
     type ISample,
-    type ISerializedState,
+    type IIngesterSerializedState,
     type ITileResolver,
     type IUpsertTileDataResult,
     type IUpsertTileOperation
@@ -111,7 +111,7 @@ describe("IngesterTask", () => {
             }
         };
         const task = new IngesterTask(config, resolver, upsert);
-        const state: ISerializedState = {
+        const state: IIngesterSerializedState = {
             mvccVersion: 123n,
             samples,
             tileToSampleIndexMap: [["tile-a", [0]], ["tile-b", [1]]],
@@ -162,7 +162,7 @@ describe("IngesterTask", () => {
                 });
             }
         });
-        const state: ISerializedState = {
+        const state: IIngesterSerializedState = {
             mvccVersion: 123n,
             samples,
             tileToSampleIndexMap: [["tile-a", [0]], ["tile-b", [1]]],

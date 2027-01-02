@@ -1,8 +1,11 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { bucketFindBigInt } from "../../index.js";
-import { TaskFlowExecutionEngine, TInputExecutionRequest } from "../../task-flow/index.js";
+import { TaskFlowExecutionEngine, TCheckpointExecutionRequest, TCompletedExecutionOutcome, TInputExecutionRequest, TSuspendedExecutionOutcome } from "../../task-flow/index.js";
 import {
     IIngesterInput,
+    IIngesterOutput,
     IngesterTask,
+    IIngesterSerializedState,
     type IConfig,
     type ISample,
     type ITileResolver,
@@ -36,6 +39,9 @@ class InMemoryUpsert implements IUpsertTileOperation {
         invocationToken: string,
         idempotencyKey: string
     ) {
+        const minLatency = 500;
+        const maxLatency = 1500;
+        await delay(Math.floor(Math.random() * (maxLatency - minLatency + 1)) + minLatency); // Simulating random network or database latency
         const operationKey = JSON.stringify([idempotencyKey, shardName]);
         if (!this.completed.has(operationKey)) {
             let shard = this.stored.get(shardName);
@@ -63,20 +69,34 @@ async function main(): Promise<void> {
         { tagId: 2n, time: 61_000n, value: 22, meta: [] },
         { tagId: 12n, time: 120_000n, value: 19.8, meta: [] }
     ];
-    const ingesterInput = {
-        type: "input",
-        input: { samples, idempotencyKey: { producer: "Producer1", counter: 0 } }
-    } as TInputExecutionRequest<IIngesterInput>;
-    const abortSignal = AbortSignal.timeout(60_000);
-    const outcome = await engine.registeredExecute(ingesterTaskKey, ingesterInput, abortSignal);
 
-    if (outcome.status !== "completed" || !outcome.result) {
-        throw new Error("Ingestion did not complete");
+    let outcome: TSuspendedExecutionOutcome<IIngesterSerializedState> | TCompletedExecutionOutcome<IIngesterOutput>;
+    let functionParameter: TInputExecutionRequest<IIngesterInput> | TCheckpointExecutionRequest<IIngesterSerializedState>;
+    do {
+        if (outcome !== undefined && outcome != null) {
+            //Continuation from previous suspended execution
+            functionParameter = {
+                type: "checkpoint",
+                checkpoint: (outcome as TSuspendedExecutionOutcome<IIngesterSerializedState>).checkpoint
+            } as TCheckpointExecutionRequest<IIngesterSerializedState>;
+        }
+        else {
+            //Input case when there is no previous outcome
+            functionParameter = {
+                type: "input",
+                input: { samples, idempotencyKey: { producer: "Producer1", counter: 0 } }
+            } as TInputExecutionRequest<IIngesterInput>;
+        }
+        const abortSignal = AbortSignal.timeout(100);
+        console.dir(functionParameter);
+        outcome = await engine.registeredExecute(ingesterTaskKey, functionParameter, abortSignal);
     }
+    while (outcome.status === "suspended")
+
     if (outcome.result.failedSamples.length > 0) {
         console.log("Failed samples:", outcome.result.failedSamples.length);
+        throw new Error("Some samples failed to ingest");
     }
-
     // Print saved results
     printStoredSamples(upsert);
 }

@@ -1,5 +1,5 @@
 export { IngesterTask } from "./ingester.js";
-export type { IIngesterInput, IIngesterOutput, ISerializedState } from "./ingester.js";
+export type { IIngesterInput, IIngesterOutput, IIngesterSerializedState } from "./ingester.js";
 export type { IConfig, IDerivedConfig } from "./i-config.js";
 export type { IIdempotencyKey } from "./i-idempotency-key.js";
 export type { ISample } from "./i-sample.js";
