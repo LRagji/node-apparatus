@@ -72,7 +72,7 @@ async function main(): Promise<void> {
 
     let outcome: TSuspendedExecutionOutcome<IIngesterSerializedState> | TCompletedExecutionOutcome<IIngesterOutput>;
     let functionParameter: TInputExecutionRequest<IIngesterInput> | TCheckpointExecutionRequest<IIngesterSerializedState>;
-    let stepCounter = 0;
+    let continuationCounter = 0;
     do {
         if (outcome !== undefined && outcome != null) {
             //Continuation from previous suspended execution
@@ -89,10 +89,10 @@ async function main(): Promise<void> {
             } as TInputExecutionRequest<IIngesterInput>;
         }
         const abortSignal = AbortSignal.timeout(100);
-        console.log(`Function(${stepCounter}) parameter:`);
+        console.log(`Function(${continuationCounter}) parameter:`);
         console.dir(functionParameter, { depth: null });
         outcome = await engine.registeredExecute(ingesterTaskKey, functionParameter, abortSignal);
-        stepCounter++;
+        continuationCounter++;
     }
     while (outcome.status === "suspended")
 
