@@ -5,6 +5,7 @@ import {
     IngesterTask,
     TaskFlowExecutionEngine,
     type IConfig,
+    type IIdempotencyKey,
     type ISample,
     type ISerializedState,
     type ITileResolver,
@@ -23,6 +24,8 @@ const resolver: ITileResolver = {
     resolveTileName: (prefix, tagId, time) => `${prefix}-${tagId / 10n}-${time / 100n}`
 };
 
+const idempotencyKey: IIdempotencyKey = { producer: "test-producer", counter: 1 };
+
 function sample(tagId: bigint, time: bigint, value: number): ISample {
     return { tagId, time, value, meta: [new Uint8Array([value])] };
 }
@@ -35,7 +38,7 @@ describe("IngesterTask", () => {
             upsertTileData: async () => { throw new Error("unexpected upsert"); }
         });
         const outcome = await new TaskFlowExecutionEngine().execute(
-            task, { type: "input", input: { samples: [], idempotencyKey: "empty" } },
+            task, { type: "input", input: { samples: [], idempotencyKey } },
             new AbortController().signal
         );
         assert.deepStrictEqual(outcome, { status: "completed", result: { failedSamples: [] } });
@@ -57,7 +60,7 @@ describe("IngesterTask", () => {
             }
         };
         const task = new IngesterTask(config, resolver, upsert);
-        const state = await task.initialize({ samples, idempotencyKey: "batch-1" });
+        const state = await task.initialize({ samples, idempotencyKey });
         const context = { signal: new AbortController().signal };
         const mapped = await task.step(state, context);
 
@@ -77,7 +80,7 @@ describe("IngesterTask", () => {
         const received = new Map<string, ISample[]>();
         for (const call of calls) {
             assert.strictEqual(call.version, state.mvccVersion);
-            assert.strictEqual(call.key, "batch-1");
+            assert.strictEqual(call.key, JSON.stringify(idempotencyKey));
             for (const [tile, tileSamples] of call.tiles) {
                 assert.strictEqual(call.shard, HRW(tile, config.shardNameWeightMap));
                 assert.strictEqual(received.has(tile), false);
@@ -186,7 +189,7 @@ describe("IngesterTask", () => {
         });
         await assert.rejects(new TaskFlowExecutionEngine().execute(task, {
             type: "input",
-            input: { samples: [sample(1n, 10n, 1)], idempotencyKey: "failed" }
+            input: { samples: [sample(1n, 10n, 1)], idempotencyKey }
         }, new AbortController().signal), error);
     });
 });

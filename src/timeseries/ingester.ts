@@ -2,6 +2,7 @@ import { BoundedMap, EBoundedMapPolicy } from "../bounded-map";
 import { HRW } from "../bucket-algo";
 import { IDiagnostic, IExecutionContext, IStepResult, ITaskWithCheckpoints } from "../task-flow";
 import { IConfig } from "./i-config";
+import { IIdempotencyKey } from "./i-idempotency-key";
 import { ISample } from "./i-sample";
 import { ITileResolver } from "./i-tile-resolver";
 import { IUpsertTileOperation } from "./i-upsert-tile-operation";
@@ -19,7 +20,7 @@ export interface ISerializedState {
 
 export interface IIngesterInput {
     samples: ISample[];
-    idempotencyKey: string;
+    idempotencyKey: IIdempotencyKey;
 }
 
 export interface IIngesterOutput {
@@ -46,7 +47,7 @@ export class IngesterTask implements ITaskWithCheckpoints<IIngesterInput, ISeria
             shardToTileMap: new Array<[string, string[]]>(),
             currentStep: 0,
             failedSamples: [],
-            idempotencyKey: input.idempotencyKey
+            idempotencyKey: JSON.stringify(input.idempotencyKey)
         } as ISerializedState;
     }
 
