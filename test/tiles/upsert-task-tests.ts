@@ -171,7 +171,7 @@ describe("UpsertTask", () => {
         const controller = new AbortController();
         const running = engine.execute(task, {
             type: "checkpoint",
-            checkpoint: { taskType: "IngesterTask", taskVersion: task.version, state }
+            checkpoint: { taskType: "UpsertTask", taskVersion: task.version, state }
         }, controller.signal);
         await Promise.resolve();
         assert.deepStrictEqual(calls, ["shard-a", "shard-b"]);

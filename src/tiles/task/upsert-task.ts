@@ -30,7 +30,7 @@ export interface IUpsertOutput<TRecord extends ITileRecord = ITileRecord> {
 export class UpsertTask<TRecord extends ITileRecord = ITileRecord>
     implements ITaskWithCheckpoints<IUpsertInput<TRecord>, IUpsertSerializedState<TRecord>, IUpsertOutput<TRecord>> {
 
-    public readonly type: string = "IngesterTask";
+    public readonly type: string = "UpsertTask";
     public readonly version: number = 1;
 
     constructor(

@@ -101,9 +101,9 @@ Completed shard results are retained in the checkpoint; on resumption only
 pending shards are retried. Cancellation is cooperative: already-started
 operations are not cancelled and may overlap their retries. Errors propagate.
 
-Both tasks use checkpoint version 1. `UpsertTask` retains the historical
-`IngesterTask` type identifier, but older development checkpoints using
-sample/tag/time or two-dimensional record and range fields are **not
+Both tasks use checkpoint version 1. Older upsert checkpoints using the
+previous task type identifier are incompatible. Older development checkpoints
+using sample/tag/time or two-dimensional record and range fields are **not
 shape-compatible** with the N-dimensional fields.
 N-dimensional checkpoints using the earlier spelling of the coordinates
 field are also incompatible.
