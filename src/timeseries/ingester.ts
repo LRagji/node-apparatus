@@ -62,7 +62,7 @@ export class IngesterTask implements ITaskWithCheckpoints<IIngesterInput, IInges
             const tileMap = new Map<string, number[]>();
             const shardToTileMap = new Map<string, string[]>();
             for (const [index, sample] of state.samples.entries()) {
-                const tileName = this.tileResolver.resolveTileName(this.config.shardPrefix, sample.tagId, sample.time, this.config.tileTagSizeCount, this.config.timeTagSizeInMilliseconds);
+                const tileName = this.tileResolver.resolveTileName(this.config.logicalTilePrefix, sample.tagId, sample.time, this.config.tileTagSizeCount, this.config.tileTimeSizeInMilliseconds);
                 if (!tileMap.has(tileName)) {
                     tileMap.set(tileName, []);
                     //Map tile to correct shards.
@@ -82,48 +82,43 @@ export class IngesterTask implements ITaskWithCheckpoints<IIngesterInput, IInges
             }
         }
         //Step2 - Shard Tile Mapping
-        type InvocationContext = { shardName: string };
         if (state.currentStep === 1) {
             const tileMap = new Map(state.tileToSampleIndexMap);
             const shardToTileMap = new Map(state.shardToTileMap);
             const failedSamples: ISample[] = Array.from(state.failedSamples) ?? [];
-            const invocationMap = new Map<string, InvocationContext>();
-            let promiseHandles = Array.from(shardToTileMap.entries())
-                .map((entry, index,) => {
-                    const shardName = entry[0];
-                    const tileNames = entry[1];
-                    const tileSampleMap = new Map<string, ISample[]>();
-                    for (const tileName of tileNames) {
-                        const sampleIndexList = tileMap.get(tileName) || [];
-                        tileSampleMap.set(tileName, sampleIndexList.map(i => state.samples[i]));
-                    }
-                    const invocationToken = index.toString();
-                    invocationMap.set(invocationToken, { shardName });
-                    return this.upsertTileOperation.upsertTileData(shardName, tileSampleMap, state.mvccVersion, invocationToken, state.idempotencyKey);
-                });
+            const promiseHandles = new Map(Array.from(shardToTileMap, ([shardName, tileNames]) => {
+                const tileSampleMap = new Map<string, ISample[]>();
+                for (const tileName of tileNames) {
+                    const sampleIndexList = tileMap.get(tileName) || [];
+                    tileSampleMap.set(tileName, sampleIndexList.map(i => state.samples[i]));
+                }
+                return [
+                    shardName,
+                    Promise.resolve()
+                        .then(() => this.upsertTileOperation.upsertTileData(
+                            shardName, tileSampleMap, state.mvccVersion, { ...state.idempotencyKey }
+                        ))
+                        .then(result => ({ shardName, result }))
+                ];
+            }));
 
             //Trying to cooperate with the cancellation signal by yielding control while promises are still pending.
             //Initial loop will queue all executions in parallel with idempotency keys to ensure safe retries.
             //While loop just checks for completed promises and updates the state accordingly until signal is aborted.
-            do {
-                const completedResult = await Promise.race(promiseHandles.filter(p => p !== null));
-                const completedPromiseIndex = parseInt(completedResult.invocationToken, 10);
-                //Set the completed promise handle to null to indicate it has finished.
-                if (completedPromiseIndex > -1 && completedPromiseIndex < promiseHandles.length) {
-                    promiseHandles[completedPromiseIndex] = null;
-                }
-                const invocationContext = invocationMap.get(completedResult.invocationToken)!;
-                const shardTiles = shardToTileMap.get(invocationContext.shardName) || [];
-                shardToTileMap.delete(invocationContext.shardName);
+            while (promiseHandles.size > 0) {
+                const completed = await Promise.race(promiseHandles.values());
+                promiseHandles.delete(completed.shardName);
+                const shardTiles = shardToTileMap.get(completed.shardName) || [];
+                shardToTileMap.delete(completed.shardName);
                 for (const tileName of shardTiles) {
                     tileMap.delete(tileName);
                 }
-                failedSamples.push(...completedResult.failedSamples);
+                failedSamples.push(...completed.result);
+                if (context.signal.aborted) break;
             }
-            while (context.signal.aborted === false && promiseHandles.some(p => p !== null))
 
             return {
-                done: promiseHandles.every(p => p === null),
+                done: promiseHandles.size === 0,
                 state: {
                     ...state,
                     failedSamples,

@@ -16,8 +16,8 @@ export interface ISample {
      */
     value: number,
     /**
-     * Metadata associated with the sample.
+     * Numeric metadata associated with the sample.
      * For best results keep this field as small as possible.
      */
-    meta: Uint8Array[]
+    meta: number[]
 }

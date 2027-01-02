@@ -13,9 +13,9 @@ import {
 } from "../index.js";
 
 const config: IConfig = {
-    shardPrefix: "tenant-1",
+    logicalTilePrefix: "tenant-1",
     tileTagSizeCount: 10n,
-    timeTagSizeInMilliseconds: 60_000n,
+    tileTimeSizeInMilliseconds: 60_000n,
     shardNameWeightMap: new Map([
         ["shard-a", 1],
         ["shard-b", 1]
@@ -36,7 +36,6 @@ class InMemoryUpsert implements Pick<ITileOperations, "upsertTileData"> {
         shardName: string,
         tiles: ReadonlyMap<string, ISample[]>,
         _version: bigint,
-        invocationToken: string,
         idempotencyKey: IIdempotencyKey
     ) {
         const minLatency = 500;
@@ -54,7 +53,7 @@ class InMemoryUpsert implements Pick<ITileOperations, "upsertTileData"> {
             }
             this.completed.add(operationKey);
         }
-        return { invocationToken, failedSamples: [] };
+        return [];
     }
 }
 

@@ -36,6 +36,7 @@ A mix of common components needed for awesome node experience
 10. [bounded-map](https://github.com/LRagji/node-apparatus/blob/main/src/bounded-map/readme.md)
 11. [bigint-serializer](https://github.com/LRagji/node-apparatus/blob/main/src/bigint-serializer/readme.md)
 12. [delay](https://github.com/LRagji/node-apparatus/blob/main/src/delay/readme.md)
+13. [timeseries](https://github.com/LRagji/node-apparatus/blob/main/src/timeseries/readme.md)
 
 Many more to come
 

@@ -11,14 +11,13 @@ import {
     type ISample,
     type IIngesterSerializedState,
     type ITileResolver,
-    type IUpsertTileDataResult,
     type ITileOperations
 } from "../../src/index.js";
 
 const config: IConfig = {
-    shardPrefix: "tile",
+    logicalTilePrefix: "tile",
     tileTagSizeCount: 10n,
-    timeTagSizeInMilliseconds: 100n,
+    tileTimeSizeInMilliseconds: 100n,
     shardNameWeightMap: new Map([["shard-a", 1], ["shard-b", 1]])
 };
 
@@ -29,7 +28,7 @@ const resolver: ITileResolver = {
 const idempotencyKey: IIdempotencyKey = { producer: "test-producer", counter: 1 };
 
 function sample(tagId: bigint, time: bigint, value: number): ISample {
-    return { tagId, time, value, meta: [new Uint8Array([value])] };
+    return { tagId, time, value, meta: [value] };
 }
 
 describe("IngesterTask", () => {
@@ -52,13 +51,12 @@ describe("IngesterTask", () => {
             shard: string;
             tiles: ReadonlyMap<string, ISample[]>;
             version: bigint;
-            token: string;
             key: IIdempotencyKey;
         }> = [];
         const upsert: Pick<ITileOperations, "upsertTileData"> = {
-            async upsertTileData(shard, tiles, version, token, key) {
-                calls.push({ shard, tiles, version, token, key });
-                return { invocationToken: token, failedSamples: tiles.get("tile-1-1") ?? [] };
+            async upsertTileData(shard, tiles, version, key) {
+                calls.push({ shard, tiles, version, key });
+                return tiles.get("tile-1-1") ?? [];
             }
         };
         const task = new IngesterTask(config, resolver, upsert);
@@ -96,18 +94,18 @@ describe("IngesterTask", () => {
     });
 
     it("checkpoints completed shards on abort and retries only pending shards", async () => {
-        const samples = [sample(1n, 10n, 1), sample(11n, 120n, 2)].map(s => ({ ...s, meta: [] }));
-        const calls: Array<[string, string]> = [];
+        const samples = [sample(1n, 10n, 1), sample(11n, 120n, 2)];
+        const calls: string[] = [];
         const keys: IIdempotencyKey[] = [];
-        let finishA: (result: IUpsertTileDataResult) => void;
-        let finishB: (result: IUpsertTileDataResult) => void;
+        let finishA: (result: ISample[]) => void;
+        let finishB: (result: ISample[]) => void;
         let retry = false;
         const upsert: Pick<ITileOperations, "upsertTileData"> = {
-            upsertTileData(shard, _tiles, _version, token, key) {
-                calls.push([shard, token]);
+            upsertTileData(shard, _tiles, _version, key) {
+                calls.push(shard);
                 keys.push(key);
                 if (retry) {
-                    return Promise.resolve({ invocationToken: token, failedSamples: [samples[1]] });
+                    return Promise.resolve([samples[1]]);
                 }
                 return new Promise(resolve => {
                     if (shard === "shard-a") finishA = resolve;
@@ -131,9 +129,10 @@ describe("IngesterTask", () => {
             type: "checkpoint",
             checkpoint: { taskType: task.type, taskVersion: task.version, state }
         }, controller.signal);
-        assert.deepStrictEqual(calls, [["shard-a", "0"], ["shard-b", "1"]]);
+        await Promise.resolve();
+        assert.deepStrictEqual(calls, ["shard-a", "shard-b"]);
         controller.abort();
-        finishA({ invocationToken: "0", failedSamples: [samples[0]] });
+        finishA([samples[0]]);
         const suspended = await running;
         assert.strictEqual(suspended.status, "suspended");
         if (suspended.status !== "suspended") throw new Error("Expected suspended outcome");
@@ -144,13 +143,13 @@ describe("IngesterTask", () => {
         assert.deepStrictEqual(state.failedSamples, []);
         assert.deepStrictEqual(state.shardToTileMap, [["shard-a", ["tile-a"]], ["shard-b", ["tile-b"]]]);
 
-        finishB({ invocationToken: "1", failedSamples: [] });
+        finishB([]);
         retry = true;
         const restoredCheckpoint = deserializeBigInt<typeof suspended.checkpoint>(serializeBigInt(suspended.checkpoint));
         const completed = await engine.execute(task, {
             type: "checkpoint", checkpoint: restoredCheckpoint
         }, new AbortController().signal);
-        assert.deepStrictEqual(calls, [["shard-a", "0"], ["shard-b", "1"], ["shard-b", "0"]]);
+        assert.deepStrictEqual(calls, ["shard-a", "shard-b", "shard-b"]);
         assert.deepStrictEqual(keys, [idempotencyKey, idempotencyKey, idempotencyKey]);
         assert.deepStrictEqual(completed, {
             status: "completed", result: { failedSamples: samples }
@@ -161,12 +160,9 @@ describe("IngesterTask", () => {
         const samples = [sample(1n, 10n, 1), sample(11n, 120n, 2)];
         const pending = new Map<string, () => void>();
         const task = new IngesterTask(config, resolver, {
-            upsertTileData(shard, tiles, _version, token) {
+            upsertTileData(shard, tiles) {
                 return new Promise(resolve => {
-                    pending.set(shard, () => resolve({
-                        invocationToken: token,
-                        failedSamples: [...tiles.values()].flat()
-                    }));
+                    pending.set(shard, () => resolve([...tiles.values()].flat()));
                 });
             }
         });
@@ -180,9 +176,10 @@ describe("IngesterTask", () => {
             idempotencyKey
         };
         const running = task.step(state, { signal: new AbortController().signal });
+        await Promise.resolve();
         assert.strictEqual(pending.size, 2);
         pending.get("shard-b")!();
-        await Promise.resolve();
+        await new Promise<void>(resolve => setImmediate(resolve));
         pending.get("shard-a")!();
         const result = await running;
         assert.strictEqual(result.done, true);
@@ -201,9 +198,43 @@ describe("IngesterTask", () => {
         }, new AbortController().signal), error);
     });
 
+    it("propagates synchronous upsert errors while observing other shard rejections", async () => {
+        const error = new Error("synchronous upsert failure");
+        const calls: string[] = [];
+        const task = new IngesterTask(config, resolver, {
+            upsertTileData(shard) {
+                calls.push(shard);
+                if (shard === "shard-a") throw error;
+                return Promise.reject(new Error("other shard failed"));
+            }
+        });
+        const state: IIngesterSerializedState = {
+            mvccVersion: 123n,
+            samples: [sample(1n, 10n, 1), sample(11n, 120n, 2)],
+            tileToSampleIndexMap: [["tile-a", [0]], ["tile-b", [1]]],
+            shardToTileMap: [["shard-a", ["tile-a"]], ["shard-b", ["tile-b"]]],
+            currentStep: 1,
+            failedSamples: [],
+            idempotencyKey
+        };
+        await assert.rejects(task.step(state, { signal: new AbortController().signal }), error);
+        await new Promise<void>(resolve => setImmediate(resolve));
+        assert.deepStrictEqual(calls, ["shard-a", "shard-b"]);
+    });
+
+    it("completes a checkpoint with no pending shards", async () => {
+        const task = new IngesterTask(config, resolver, {
+            upsertTileData: async () => { throw new Error("unexpected upsert"); }
+        });
+        const state = { ...await task.initialize({ samples: [], idempotencyKey }), currentStep: 1 };
+        const result = await task.step(state, { signal: new AbortController().signal });
+        assert.strictEqual(result.done, true);
+        assert.deepStrictEqual(result.result, { failedSamples: [] });
+    });
+
     it("snapshots the input key and rejects checkpoints with a different version", async () => {
         const task = new IngesterTask(config, resolver, {
-            upsertTileData: async (_shard, _tiles, _version, token) => ({ invocationToken: token, failedSamples: [] })
+            upsertTileData: async () => []
         });
         const key = { producer: "producer", counter: 1 };
         const state = await task.initialize({ samples: [], idempotencyKey: key });
