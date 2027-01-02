@@ -2,7 +2,9 @@ import assert from "node:assert";
 import { describe, it } from "node:test";
 import {
     HRW,
+    deriveConfig,
     UpsertTask,
+    QueryRangeTask,
     TaskFlowExecutionEngine,
     deserializeBigInt,
     serializeBigInt,
@@ -15,10 +17,10 @@ import {
 } from "../../src/index.js";
 
 const config: IConfig = {
-    logicalTilePrefix: "tile",
     tileSizes: [10n, 100n],
     shardNameWeightMap: new Map([["shard-a", 1], ["shard-b", 1]])
 };
+const prefix = deriveConfig(config).logicalTilePrefix;
 
 const resolver: ITileResolver = {
     resolveTileName: (prefix, coordinates, sizes) => `${prefix}-${coordinates.map((value, index) => value / sizes[index]).join("-")}`
@@ -36,6 +38,68 @@ function record(dimensionX: bigint, dimensionY: bigint, value: number): TestReco
 }
 
 describe("UpsertTask", () => {
+    it("rejects empty or non-positive tile sizes during configuration derivation", () => {
+        for (const tileSizes of [[], [10n, 0n], [10n, -1n]]) {
+            assert.throws(() => deriveConfig({ ...config, tileSizes }), RangeError);
+        }
+    });
+
+    it("rejects empty shards and non-positive or non-finite shard weights", () => {
+        assert.throws(() => deriveConfig({ ...config, shardNameWeightMap: new Map() }), /At least one shard/);
+        for (const weight of [0, -1, NaN, Infinity, -Infinity]) {
+            assert.throws(() => deriveConfig({
+                ...config, shardNameWeightMap: new Map([["valid", 1], ["invalid", weight]])
+            }), /Shard "invalid" must have a positive finite weight/);
+        }
+        assert.doesNotThrow(() => deriveConfig({
+            ...config, shardNameWeightMap: new Map([["fractional", 0.5], ["small", Number.MIN_VALUE]])
+        }));
+    });
+
+    it("rejects invalid configurations when constructing either task", () => {
+        assert.throws(() => new UpsertTask({ ...config, tileSizes: [0n] }, resolver, {
+            upsertTileData: async () => []
+        }), RangeError);
+        assert.throws(() => new QueryRangeTask({ ...config, shardNameWeightMap: new Map([["bad", 0]]) }, resolver, {
+            queryRangeTileData: async () => []
+        }), RangeError);
+    });
+
+    it("retains configuration fields in the derived config and snapshots tile sizes", () => {
+        const tileSizes = [10n, 100n];
+        const derived = deriveConfig({ ...config, tileSizes });
+        const base: IConfig = derived;
+        tileSizes[0] = 20n;
+        assert.deepStrictEqual(base.tileSizes, [10n, 100n]);
+        assert.strictEqual(base.shardNameWeightMap, config.shardNameWeightMap);
+        assert.strictEqual(derived.logicalTilePrefix, prefix);
+    });
+
+    it("derives stable namespaces from ordered tile sizes only", () => {
+        assert.strictEqual(prefix, "c38ba0f6d88fa9971ec7be19833096b27d94eb5e54293c7433e7b5ad12b3dca9");
+        assert.strictEqual(deriveConfig({
+            tileSizes: [10n, 100n], shardNameWeightMap: new Map([["another-shard", 2]])
+        }).logicalTilePrefix, prefix);
+        for (const tileSizes of [[100n, 10n], [10n, 101n], [10n, 100n, 1n]]) {
+            assert.notStrictEqual(deriveConfig({ ...config, tileSizes }).logicalTilePrefix, prefix);
+        }
+        assert.notStrictEqual(
+            deriveConfig({ ...config, tileSizes: [1n, 23n] }).logicalTilePrefix,
+            deriveConfig({ ...config, tileSizes: [12n, 3n] }).logicalTilePrefix
+        );
+    });
+
+    it("keeps its namespace and routing stable if the caller mutates tile sizes", async () => {
+        const tileSizes = [10n, 100n];
+        const task = new UpsertTask<TestRecord>({ ...config, tileSizes }, resolver, {
+            upsertTileData: async () => []
+        });
+        tileSizes[0] = 20n;
+        const state = await task.initialize({ records: [record(15n, 0n, 1)], idempotencyKey });
+        const mapped = await task.step(state, { signal: new AbortController().signal });
+        assert.deepStrictEqual(mapped.state.tileToRecordIndexMap, [[`${prefix}-1-0`, [0]]]);
+    });
+
     it("completes empty input without calling the resolver or upsert", async () => {
         const task = new UpsertTask<TestRecord>(config, {
             resolveTileName: () => { throw new Error("unexpected resolver call"); }
@@ -60,7 +124,7 @@ describe("UpsertTask", () => {
         const upsert: Pick<ITileOperations<TestRecord>, "upsertTileData"> = {
             async upsertTileData(shard, tiles, version, key) {
                 calls.push({ shard, tiles, version, key });
-                return tiles.get("tile-1-1") ?? [];
+                return tiles.get(`${prefix}-1-1`) ?? [];
             }
         };
         const task = new UpsertTask<TestRecord>(config, resolver, upsert);
@@ -71,7 +135,7 @@ describe("UpsertTask", () => {
 
         assert.strictEqual(mapped.done, false);
         assert.deepStrictEqual(mapped.state.tileToRecordIndexMap, [
-            ["tile-0-0", [0, 1]], ["tile-1-1", [2]]
+            [`${prefix}-0-0`, [0, 1]], [`${prefix}-1-1`, [2]]
         ]);
         assert.deepStrictEqual(state.tileToRecordIndexMap, []);
         const result = await task.step(mapped.state, context);
@@ -93,13 +157,14 @@ describe("UpsertTask", () => {
                 received.set(tile, tileRecords);
             }
         }
-        assert.deepStrictEqual(received.get("tile-0-0"), records.slice(0, 2));
-        assert.deepStrictEqual(received.get("tile-1-1"), records.slice(2));
+        assert.deepStrictEqual(received.get(`${prefix}-0-0`), records.slice(0, 2));
+        assert.deepStrictEqual(received.get(`${prefix}-1-1`), records.slice(2));
         assert.strictEqual(received.size, 2);
     });
 
     it("routes records using all configured dimensions", async () => {
         const threeDimensionalConfig: IConfig = { ...config, tileSizes: [10n, 100n, 5n] };
+        const prefix = deriveConfig(threeDimensionalConfig).logicalTilePrefix;
         const records: TestRecord[] = [
             { ...record(1n, 10n, 1), coordinates: [1n, 10n, 4n] },
             { ...record(1n, 10n, 2), coordinates: [1n, 10n, 5n] }
@@ -118,8 +183,8 @@ describe("UpsertTask", () => {
             type: "input", input: { records, idempotencyKey }
         }, new AbortController().signal);
         assert.deepStrictEqual(outcome, { status: "completed", result: { failedRecords: [] } });
-        assert.deepStrictEqual(received.get("tile-0-0-0"), [records[0]]);
-        assert.deepStrictEqual(received.get("tile-0-0-1"), [records[1]]);
+        assert.deepStrictEqual(received.get(`${prefix}-0-0-0`), [records[0]]);
+        assert.deepStrictEqual(received.get(`${prefix}-0-0-1`), [records[1]]);
         assert.strictEqual(received.size, 2);
     });
 
@@ -132,7 +197,7 @@ describe("UpsertTask", () => {
         }
     });
 
-    it("checkpoints completed shards on abort and retries only pending shards", async () => {
+    it("resumes a saved shard plan after tile sizes change", async () => {
         const records: TestRecord[] = [
             { ...record(1n, 10n, 1), coordinates: [1n, 10n, 2n] },
             { ...record(11n, 120n, 2), coordinates: [11n, 120n, 3n] }
@@ -190,7 +255,8 @@ describe("UpsertTask", () => {
         finishB([]);
         retry = true;
         const restoredCheckpoint = deserializeBigInt<typeof suspended.checkpoint>(serializeBigInt(suspended.checkpoint));
-        const completed = await engine.execute(task, {
+        const resumeTask = new UpsertTask<TestRecord>({ ...config, tileSizes: [20n, 100n, 5n] }, resolver, upsert);
+        const completed = await engine.execute(resumeTask, {
             type: "checkpoint", checkpoint: restoredCheckpoint
         }, new AbortController().signal);
         assert.deepStrictEqual(calls, ["shard-a", "shard-b", "shard-b"]);

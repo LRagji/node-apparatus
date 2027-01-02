@@ -13,7 +13,6 @@ import {
 } from "../index.js";
 
 const config: IConfig = {
-    logicalTilePrefix: "tenant-1",
     tileSizes: [10n, 60_000n, 5n],
     shardNameWeightMap: new Map([
         ["shard-a", 1],
@@ -23,7 +22,7 @@ const config: IConfig = {
 
 const resolver: ITileResolver = {
     resolveTileName(prefix, coordinates, tileSizes) {
-        return `${prefix}:${coordinates.map((coordinate, index) => bucketFindBigInt(coordinate, tileSizes[index])).join(":")}`;
+        return `tenant-1:${prefix}:${coordinates.map((coordinate, index) => bucketFindBigInt(coordinate, tileSizes[index])).join(":")}`;
     }
 };
 

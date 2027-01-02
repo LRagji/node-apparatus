@@ -1,7 +1,7 @@
 import { BoundedMap, EBoundedMapPolicy } from "../../bounded-map";
 import { bucketFindBigInt, HRW } from "../../bucket-algo";
 import { IExecutionContext, IStepResult, ITaskWithCheckpoints } from "../../task-flow";
-import { IConfig } from "../common/i-config";
+import { deriveConfig, IConfig, IDerivedConfig } from "../common/i-config";
 import { IIdempotencyKey } from "../common/i-idempotency-key";
 import { ITileRecord } from "../common/i-tile-record";
 import { ITileOperations, TTileRange } from "../common/i-tile-operation";
@@ -76,13 +76,16 @@ export class QueryRangeTask<TRecord extends ITileRecord = ITileRecord>
     implements ITaskWithCheckpoints<IQueryRangeInput, IQueryRangeSerializedState<TRecord>, IQueryRangeOutput<TRecord>> {
     public readonly type = "QueryRangeTask";
     public readonly version = 1;
+    private readonly config: IDerivedConfig;
 
     constructor(
-        private readonly config: IConfig,
+        config: IConfig,
         private readonly tileResolver: ITileResolver,
         private readonly tileOperations: Pick<ITileOperations<TRecord>, "queryRangeTileData">,
         private readonly HRWCache = new BoundedMap<string, number>(1000_000, EBoundedMapPolicy.LRU)
-    ) { }
+    ) {
+        this.config = deriveConfig(config);
+    }
 
     public async initialize(input: IQueryRangeInput): Promise<IQueryRangeSerializedState<TRecord>> {
         for (const range of input.ranges) {

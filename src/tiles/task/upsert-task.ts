@@ -1,7 +1,7 @@
 import { BoundedMap, EBoundedMapPolicy } from "../../bounded-map";
 import { HRW } from "../../bucket-algo";
 import { IDiagnostic, IExecutionContext, IStepResult, ITaskWithCheckpoints } from "../../task-flow";
-import { IConfig } from "../common/i-config";
+import { deriveConfig, IConfig, IDerivedConfig } from "../common/i-config";
 import { IIdempotencyKey } from "../common/i-idempotency-key";
 import { ITileRecord } from "../common/i-tile-record";
 import { ITileResolver } from "../common/i-tile-resolver";
@@ -32,13 +32,16 @@ export class UpsertTask<TRecord extends ITileRecord = ITileRecord>
 
     public readonly type: string = "UpsertTask";
     public readonly version: number = 1;
+    private readonly config: IDerivedConfig;
 
     constructor(
-        private readonly config: IConfig,
+        config: IConfig,
         private readonly tileResolver: ITileResolver,
         private readonly upsertTileOperation: Pick<ITileOperations<TRecord>, "upsertTileData">,
         private readonly HRWCache = new BoundedMap<string, number>(1000_000, EBoundedMapPolicy.LRU)
-    ) { }
+    ) {
+        this.config = deriveConfig(config);
+    }
 
     public async initialize(input: IUpsertInput<TRecord>): Promise<IUpsertSerializedState<TRecord>> {
         for (const record of input.records) {

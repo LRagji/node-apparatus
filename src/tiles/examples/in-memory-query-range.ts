@@ -8,6 +8,7 @@ import {
 } from "../../task-flow/index.js";
 import {
     QueryRangeTask,
+    deriveConfig,
     type IConfig,
     type IQueryRangeInput,
     type IQueryRangeOutput,
@@ -18,14 +19,13 @@ import {
 } from "../index.js";
 
 const config: IConfig = {
-    logicalTilePrefix: "tenant-1",
     tileSizes: [10n, 60_000n, 5n],
     shardNameWeightMap: new Map([["shard-a", 1], ["shard-b", 1]])
 };
 
 const resolver: ITileResolver = {
     resolveTileName(prefix, coordinates, tileSizes) {
-        return `${prefix}:${coordinates.map((coordinate, index) => bucketFindBigInt(coordinate, tileSizes[index])).join(":")}`;
+        return `tenant-1:${prefix}:${coordinates.map((coordinate, index) => bucketFindBigInt(coordinate, tileSizes[index])).join(":")}`;
     }
 };
 
@@ -35,13 +35,14 @@ interface ExampleRecord extends ITileRecord {
 
 type VersionedRecord = { record: ExampleRecord; version: bigint };
 const stored = new Map<string, Map<string, VersionedRecord[]>>();
+const { logicalTilePrefix } = deriveConfig(config);
 for (const entry of [
     { record: { coordinates: [1n, 60_000n, 1n], label: "first" }, version: 1n },
     { record: { coordinates: [1n, 120_000n, 2n], label: "second" }, version: 2n },
     { record: { coordinates: [2n, 61_000n, 3n], label: "third" }, version: 3n }
 ]) {
     const tile = resolver.resolveTileName(
-        config.logicalTilePrefix, entry.record.coordinates, config.tileSizes
+        logicalTilePrefix, entry.record.coordinates, config.tileSizes
     );
     const shard = HRW(tile, config.shardNameWeightMap);
     const tiles = stored.get(shard) ?? new Map<string, VersionedRecord[]>();
